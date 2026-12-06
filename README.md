@@ -10,6 +10,8 @@ QQ 机器人 · 统一模型网关 · 多供应商自动降级 · Web 运维控�
 [![Zero Deps](https://img.shields.io/badge/deps-zero-brightgreen)](./relay/relay.mjs)
 [![Size](https://img.shields.io/badge/%E5%86%85%E5%AD%98-2GB%20%E5%B0%B1%E8%83%BD%E8%B7%91-blue)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+[![Version](https://img.shields.io/badge/version-v1.1.0-orange)](./CHANGELOG.md)
+[![Changelog](https://img.shields.io/badge/%E6%9B%B4%E6%96%B0%E6%97%A5%E5%BF%97-%E7%9C%8B%E8%BF%99%E9%87%8C-blueviolet)](./CHANGELOG.md)
 
 **👉 想自己搭一套？直接跳 [快速开始](#-快速开始三步跑起来)。**
 
@@ -128,6 +130,9 @@ AstrBot 默认是**被动响应**的：@ 才说话，说完消失。放进群里
 ---
 
 ## 🚀 快速开始（三步跑起来）
+
+> **⚠️ 先看 [`ENVIRONMENT.md`](./ENVIRONMENT.md)**：本项目不含任何硬编码密钥，
+> `DASH_PASS`、`SL_PASSWORD`、`RELAY_API_KEY`、`AB_PASS` 必须通过环境变量提供。
 
 ### 前置要求
 

@@ -4,6 +4,8 @@
  * 纯 Node 标准库，零依赖。监听 127.0.0.1:8080
  */
 import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import fs from 'node:fs';
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -203,8 +205,11 @@ async function extraBotInfo() {
     if (!isNaN(n)) out.plugins = n + ' 启用';
   } catch (e) {}
 
+  /* 群数：执行 scripts/count-groups.py（随仓库分发，无隐藏依赖） */
   try {
-    const raw = await sh("docker cp /root/dashboard/_probe_groups.py astrbot:/tmp/_probe_groups.py && docker exec astrbot python3 /tmp/_probe_groups.py 2>/dev/null", 20000);
+    const raw = await sh(
+      "docker cp " + __dirname + "/scripts_count_groups.py astrbot:/tmp/_cnt.py 2>/dev/null && "
+      + "docker exec astrbot python3 /tmp/_cnt.py 2>/dev/null", 25000);
     const j = JSON.parse(String(raw).trim().split('\n').pop());
     if (j.groups != null) out.groups = j.groups;
     if (j.groupsTotal != null) out.groupsTotal = j.groupsTotal;

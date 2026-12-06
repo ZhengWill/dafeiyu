@@ -2,15 +2,6 @@
 /**
  * 大肥鱼控制台 - 后端
  * 纯 Node 标准库，零依赖。监听 127.0.0.1:8080
- *
- * Copyright (c) 2026 ZhengWill — MIT License (见仓库根目录 LICENSE)
- *
- * 【第三方致谢】
- *   • workbuddy-openai-proxy — yuan240324, MIT
- *     https://github.com/yuan240324/workbuddy-openai-proxy
- *     本文件通过其 /console/api/* 接口读取账号池状态，不包含其源码。
- *   • SnowLuma (motricseven7) / AstrBot (AGPL-3.0) — 通过反向代理对接，无代码链接。
- * 完整说明见 CREDITS.md
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -32,12 +23,10 @@ const SL_WEBUI  = 5099;   // SnowLuma WebUI
 const SL_VNC    = 6081;   // noVNC 远程桌面（扫码登录用）
 const AB_PORT   = 6185;   // AstrBot 面板
 const PX_PORT   = 8788;   // WorkBuddy proxy
-const RELAY_PORT = 8790;
-// 中转站管理密钥，必须与 relay.json 的 apiKey 一致
-const RELAY_KEY = process.env.RELAY_KEY || '';  // 大肥鱼中转站
+const RELAY_PORT = 8790;  // 大肥鱼中转站
 // SnowLuma WebUI 密码，用于给「SnowLuma」按钮现签免密令牌
-const SL_PASSWORD = process.env.SL_PASSWORD || '';
-const SL_PUBLIC_HOST = process.env.SL_PUBLIC_HOST || 'localhost';
+const SL_PASSWORD = process.env.SL_PASSWORD || '';   // 必须由环境变量提供，勿硬编码
+const SL_PUBLIC_HOST = process.env.SL_PUBLIC_HOST || '127.0.0.1';  // 由环境变量注入你的域名/IP
 
 let _tok = { v: '', at: 0 };
 function oneBotToken() {
@@ -178,6 +167,61 @@ async function getSystem() {
 }
 
 // ============ Bot 信息 ============
+// 追加到 server.mjs 的额外 bot 信息函数
+// 追加到 server.mjs 的额外 bot 信息函数
+// 追加：补齐 relay 的运行时长
+async function relayExtra() {
+  try {
+    const cfgRaw = await sh("cat /root/relay/relay.json 2>/dev/null", 8000);
+    let key = '';
+    try { key = JSON.parse(cfgRaw).apiKey || ''; } catch (e) {}
+    if (!key) return {};
+    const raw = await sh("curl -s -m 5 -H 'X-Relay-Admin: " + key + "' http://127.0.0.1:8790/api/state", 12000);
+    const j = JSON.parse(raw);
+    const rt = j.runtime || {};
+    return {
+      relayUptime: Number(rt.uptimeSec || 0),
+      relayMem: Number(rt.memMB || 0),
+    };
+  } catch (e) {
+    return {};
+  }
+}
+
+async function extraBotInfo() {
+  const out = { version: '', groups: null, plugins: '', lastRestart: '' };
+
+  try {
+    const raw = await sh("docker logs astrbot 2>&1 | grep -oE 'AstrBot v[0-9.]+' | tail -1", 8000);
+    const m = String(raw).match(/AstrBot v([0-9.]+)/);
+    if (m) out.version = 'AstrBot v' + m[1];
+  } catch (e) {}
+
+  try {
+    const raw = await sh("ls -1 /root/bot/astrbot/data/plugins 2>/dev/null | grep -v '^[.]' | wc -l", 8000);
+    const n = parseInt(String(raw).trim(), 10);
+    if (!isNaN(n)) out.plugins = n + ' 启用';
+  } catch (e) {}
+
+  try {
+    const raw = await sh("docker cp /root/dashboard/_probe_groups.py astrbot:/tmp/_probe_groups.py && docker exec astrbot python3 /tmp/_probe_groups.py 2>/dev/null", 20000);
+    const j = JSON.parse(String(raw).trim().split('\n').pop());
+    if (j.groups != null) out.groups = j.groups;
+    if (j.groupsTotal != null) out.groupsTotal = j.groupsTotal;
+  } catch (e) {}
+
+  try {
+    const raw = await sh("docker inspect -f '{{.State.StartedAt}}' astrbot", 8000);
+    const d = new Date(String(raw).trim());
+    if (!isNaN(d.getTime())) {
+      out.lastRestart = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 '
+        + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+  } catch (e) {}
+
+  return out;
+}
+
 async function getBotInfo() {
   const raw = await sh(`docker exec astrbot python3 -c "
 import json
@@ -239,8 +283,7 @@ async function getPool() {
 
 // ============ 鉴权 ============
 const AUTH_USER = process.env.DASH_USER || 'admin';
-// 密码必须由环境变量提供；留空则拒绝所有登录
-const AUTH_PASS = process.env.DASH_PASS || '';
+const AUTH_PASS = process.env.DASH_PASS || '';  // 必须由环境变量提供
 const SESSIONS = new Map();
 
 function makeToken() {
@@ -259,35 +302,28 @@ function checkSession(req) {
   return true;
 }
 
+let _loginTpl = null;
 function loginPage(err) {
-  return `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>大肥鱼控制台 · 登录</title><style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-background:#0a0e17;color:#e8edf5;min-height:100vh;display:flex;
-align-items:center;justify-content:center}
-.box{width:340px;padding:36px 32px;background:#151c2c;border:1px solid #1f2937;
-border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
-.logo{width:52px;height:52px;border-radius:15px;margin:0 auto 18px;
-background:linear-gradient(135deg,#3b82f6,#8b5cf6);display:flex;
-align-items:center;justify-content:center;font-size:26px}
-h1{font-size:17px;font-weight:650;text-align:center;margin-bottom:6px}
-p{font-size:12.5px;color:#5a6b82;text-align:center;margin-bottom:26px}
-label{display:block;font-size:12px;color:#8b98ac;margin-bottom:7px}
-input{width:100%;padding:11px 14px;background:#0b1018;border:1px solid #2d3748;
-border-radius:10px;color:#e8edf5;font-size:14px;outline:none;margin-bottom:16px}
-input:focus{border-color:#3b82f6}
-button{width:100%;padding:12px;background:linear-gradient(135deg,#3b82f6,#6366f1);
-border:none;border-radius:10px;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.err{color:#f87171;font-size:12.5px;text-align:center;margin-top:14px;min-height:18px}
-</style></head><body><div class="box"><div class="logo">🐋</div>
-<h1>大肥鱼控制台</h1><p>DeepSeek Whale Console</p>
-<form method="POST" action="/login">
-<label>用户名</label><input name="u" autocomplete="username" autofocus>
-<label>密码</label><input name="p" type="password" autocomplete="current-password">
-<button type="submit">登 录</button></form>
-<div class="err">${err}</div></div></body></html>`;
+  if (_loginTpl === null) {
+    try {
+      _loginTpl = fs.readFileSync('/root/dashboard/tpl/login.html', 'utf8');
+    } catch (e) {
+      _loginTpl = '<!doctype html><meta charset="utf-8"><body style="font-family:system-ui;padding:40px">'
+        + '<h3>登录页缺失</h3><p>' + String(e) + '</p>';
+    }
+  }
+  let html = _loginTpl;
+  if (err) {
+    html = html.replace(
+      '<div class="error" id="errorBox" role="alert" aria-live="polite">',
+      '<div class="error show" id="errorBox" role="alert" aria-live="polite">'
+    );
+    html = html.replace(
+      /(<div class="error show"[^>]*>[\s\S]*?)(<\/div>)/,
+      '$1<span>' + String(err).replace(/[<>&]/g, '') + '</span>$2'
+    );
+  }
+  return html;
 }
 
 // ============ 路由 ============
@@ -310,8 +346,7 @@ const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     const params = new URLSearchParams(body);
-    const okPass = !!AUTH_PASS && (params.get('p') || '') === AUTH_PASS;
-    if ((params.get('u') || '') === AUTH_USER && okPass) {
+    if ((params.get('u') || '') === AUTH_USER && (params.get('p') || '') === AUTH_PASS) {
       const t = makeToken();
       res.writeHead(302, {
         'Set-Cookie': `dfy_session=${t}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
@@ -327,7 +362,7 @@ const server = http.createServer(async (req, res) => {
   // noVNC 的 webutil.getConfigVar 会读 URL 参数，password= 能免手输。
   if (p === '/go/vnc') {
     const q = `host=${encodeURIComponent(SL_PUBLIC_HOST)}&port=${SL_VNC}`
-            + `&password=${encodeURIComponent(process.env.SL_VNC_PASS || '')}&autoconnect=1&resize=scale&reconnect=1`;
+            + `&password=${encodeURIComponent(process.env.VNC_PASS || '')}&autoconnect=1&resize=scale&reconnect=1`;
     res.writeHead(302, {
       'Location': `http://${SL_PUBLIC_HOST}:${SL_VNC}/vnc.html?${q}`,
       'Cache-Control': 'no-store',
@@ -415,7 +450,7 @@ const server = http.createServer(async (req, res) => {
           'Host': '127.0.0.1:8788',
           'Origin': 'http://127.0.0.1:8788',
           'Referer': 'http://127.0.0.1:8788/console',
-          'Authorization': req.headers.authorization || ('Bearer ' + (process.env.WB_PROXY_KEY || '')),
+          'Authorization': req.headers.authorization || ('Bearer ' + (process.env.WBPROXY_TOKEN || '')),
           'X-Console-Token': req.headers['x-console-token'] || '',
           'Content-Type': req.headers['content-type'] || 'application/json',
         },
@@ -463,7 +498,7 @@ const server = http.createServer(async (req, res) => {
           'Accept': req.headers.accept || '*/*',
 
           'Content-Type': req.headers['content-type'] || 'application/json',
-          'X-Relay-Admin': RELAY_KEY,
+          'X-Relay-Admin': process.env.RELAY_API_KEY || '',
 
         },
 
@@ -616,9 +651,11 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/api/all') {
     try {
-      const [svc, sys, bot, pool] = await Promise.all([
-        getServices(), getSystem(), getBotInfo(), getPool(),
+      const [svc, sys, botRaw, pool, extra, rExtra] = await Promise.all([
+        getServices(), getSystem(), getBotInfo(), getPool(), extraBotInfo(), relayExtra(),
       ]);
+      const bot = { ...botRaw, ...extra };
+      Object.assign(svc.relay || {}, rExtra);
       return json(res, 200, { ok: true, services: svc, system: sys, bot, pool, ts: Date.now() });
     } catch (e) {
       return json(res, 500, { ok: false, error: String(e) });
@@ -634,29 +671,6 @@ const server = http.createServer(async (req, res) => {
     const c = url.searchParams.get('container') || 'astrbot';
     const n = parseInt(url.searchParams.get('lines') || '120');
     return json(res, 200, { container: c, lines: await getLogs(c, Math.min(n, 500)) });
-  }
-
-  // ---- 首页：注入部署配置（主机/端口不写死在 HTML 里）----
-  if (p === '/' || p === '/index.html') {
-    try {
-      const html = fs.readFileSync(path.join(STATIC_DIR, 'index.html'), 'utf8');
-      const cfg = {
-        host: SL_PUBLIC_HOST,
-        abPort: AB_PORT,
-        vncPort: SL_VNC,
-        vncPass: process.env.SL_VNC_PASS || '',
-      };
-      const inject = '<script>window.__DASH_CFG__=' + JSON.stringify(cfg) + ';</script>';
-      const out = html.replace('</head>', inject + '</head>');
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-cache, must-revalidate',
-      });
-      return res.end(out);
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      return res.end('读取 index.html 失败: ' + String(e).slice(0, 160));
-    }
   }
 
   // ---- 静态 ----

@@ -2,26 +2,6 @@
 /**
  * 大肥鱼中转站 relay.mjs
  * ---------------------------------------------------------------
- * Copyright (c) 2026 ZhengWill — MIT License (见仓库根目录 LICENSE)
- *
- * 【第三方致谢】
- * 本项目为原创实现，但以下部分参考或对接了他人项目，特此声明：
- *
- *   • workbuddy-openai-proxy — 作者 yuan240324，MIT License
- *     https://github.com/yuan240324/workbuddy-openai-proxy
- *     本文件中「多账号池 / 额度降级 / 失败分类(quota|rate|auth|network)」
- *     的设计思路与数据结构参照该项目实现重写；
- *     账号池与额度面板通过其 /console/api/* 接口对接。
- *     本文件不包含其任何源码副本。
- *
- *   • AstrBot — AGPL-3.0，https://github.com/AstrBotDevs/AstrBot
- *     仅作为下游客户端，通过 HTTP 接口通信，无代码链接。
- *
- *   • OpenAI Chat Completions / Anthropic Messages 公开 API 规范
- *     协议互转格式的依据。
- *
- * 完整说明见 CREDITS.md
- * ---------------------------------------------------------------
  * 统一模型网关。零依赖，纯 Node 标准库。
  *
  * 特性：
@@ -44,16 +24,12 @@ import crypto from 'node:crypto';
 
 const execAsync = promisify(exec);
 
-// 全部可通过环境变量覆盖，默认值贴近开箱即用
-const ROOT = process.env.RELAY_ROOT || path.join(process.cwd());
-const CFG_PATH = process.env.RELAY_CONFIG || path.join(ROOT, 'relay.json');
-const STATE_PATH = process.env.RELAY_STATE || path.join(ROOT, 'relay-state.json');
-const UI_DIR = process.env.RELAY_UI_DIR || path.join(ROOT, 'ui');
-// WorkBuddy 账号池代理（可选功能，不配置则该面板为空）
-const WB_PROXY_DIR = process.env.WB_PROXY_DIR || '';
-const WB_PROXY = process.env.WB_PROXY || 'http://127.0.0.1:8788';
-// 账号池站点标识，逗号分隔，例如 'cn-cli,intl-work'
-const WB_SITES = (process.env.WB_SITES || '').split(',').map(s => s.trim()).filter(Boolean);
+const ROOT = '/root/relay';
+const CFG_PATH = path.join(ROOT, 'relay.json');
+const STATE_PATH = path.join(ROOT, 'relay-state.json');
+const UI_DIR = path.join(ROOT, 'ui');
+const WB_PROXY_DIR = '/root/bot/workbuddy-openai-proxy';
+const WB_PROXY = 'http://127.0.0.1:8788';
 
 // ============================================================
 // 配置
@@ -62,8 +38,7 @@ const DEFAULT_CFG = {
   version: 1,
   port: 8790,
   host: '0.0.0.0',
-  // 首次启动时会自动生成随机 key 并写回配置文件
-  apiKey: process.env.RELAY_API_KEY || '',
+  apiKey: process.env.RELAY_API_KEY || crypto.randomBytes(24).toString('hex'),
   /** 对外暴露的唯一模型名，AstrBot 里只填这一个 */
   exposeModel: 'dafeiyu',
   /** 看图的模型：链上任何一条都行，但只有部分支持图片，所以单独指定 */
@@ -77,25 +52,12 @@ const DEFAULT_CFG = {
 };
 
 function loadCfg() {
-  let c;
   try {
-    c = JSON.parse(fs.readFileSync(CFG_PATH, 'utf8'));
+    const c = JSON.parse(fs.readFileSync(CFG_PATH, 'utf8'));
+    return { ...structuredClone(DEFAULT_CFG), ...c };
   } catch {
-    c = {};
+    return structuredClone(DEFAULT_CFG);
   }
-  const cfg = { ...structuredClone(DEFAULT_CFG), ...c };
-  // 没配 key 就生成一个并落盘，免得暴露成无鉴权网关
-  if (!cfg.apiKey) {
-    cfg.apiKey = 'relay-' + crypto.randomBytes(16).toString('hex');
-    try {
-      fs.mkdirSync(path.dirname(CFG_PATH), { recursive: true });
-      fs.writeFileSync(CFG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 });
-      console.log('[relay] 已生成新的 API Key 并写入配置文件:', cfg.apiKey);
-    } catch (e) {
-      console.error('[relay] 无法写入配置文件，本次运行使用临时 key:', e.message);
-    }
-  }
-  return cfg;
 }
 function saveCfg(c) {
   fs.mkdirSync(ROOT, { recursive: true });
@@ -327,10 +289,14 @@ async function callUpstream(p, modelId, openaiBody, timeoutMs = 180000) {
   if (p.api === 'anthropic') {
     const a = openaiToAnthropic({ ...openaiBody, model: modelId });
     if (!a.max_tokens || a.max_tokens < 16) a.max_tokens = 4096;
+    if (p.extraBody && typeof p.extraBody === 'object') Object.assign(a, p.extraBody);
     body = JSON.stringify(a);
   } else {
     const o = { ...openaiBody, model: modelId, stream: !!openaiBody.stream };
-    // WorkBuddy 代理认自家模型名，直接透传
+    // 供应商级附加参数：用来关思考、调 temperature 等。
+    // 例如九龙 API 的 deepseek 默认会先输出 reasoning_content，
+    // 小 max_tokens 时正文会被挤空，需要 reasoning_effort: "none" 关掉。
+    if (p.extraBody && typeof p.extraBody === 'object') Object.assign(o, p.extraBody);
     body = JSON.stringify(o);
   }
   try {
@@ -777,7 +743,6 @@ async function poolCreditMap(site) {
 }
 
 function loadPool(site) {
-  if (!WB_PROXY_DIR) return [];
   const p = path.join(WB_PROXY_DIR, `auth.${site}.pool.json`);
   try {
     const j = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -804,7 +769,6 @@ function loadPool(site) {
 }
 
 async function checkinStatus() {
-  if (!WB_PROXY_DIR) return { enabled: false, next: '', log: '' };
   const [timer, last] = await Promise.all([
     sh('systemctl --user is-enabled workbuddy-checkin.timer 2>&1'),
     sh('systemctl --user show workbuddy-checkin.timer -p NextElapseUSecRealtime --value 2>&1'),
@@ -846,11 +810,14 @@ const server = http.createServer(async (req, res) => {
   // ---------- OpenAI 兼容入口 ----------
   if (p === '/v1/models' || p === '/models') {
     const cfg = loadCfg();
-    // 模型列表不暴露上游供应商和真实模型名，避免泄露降级链结构
-    return jsonRes(res, 200, {
-      object: 'list',
-      data: [{ id: cfg.exposeModel, object: 'model', created: 1700000000, owned_by: 'dafeiyu-relay' }],
-    });
+    const data = chainEntries(cfg).map((c) => ({
+      id: cfg.exposeModel, object: 'model', created: 1700000000,
+      owned_by: 'dafeiyu-relay', provider: c.providerId, upstream_model: c.modelId,
+    }));
+    // 去重：对外只有一个名字
+    const uniq = data.slice(0, 1);
+    if (!uniq.length) uniq.push({ id: cfg.exposeModel, object: 'model', created: 1700000000, owned_by: 'dafeiyu-relay' });
+    return jsonRes(res, 200, { object: 'list', data: uniq });
   }
 
   if (p === '/v1/chat/completions' || p === '/chat/completions') {
@@ -900,7 +867,7 @@ const server = http.createServer(async (req, res) => {
           uptimeSec: Math.floor(process.uptime()),
           memMB: Math.round(process.memoryUsage().rss / 1048576),
           node: process.version,
-          publicHost: cfg.publicHost || process.env.PUBLIC_HOST || 'localhost',
+          publicHost: cfg.publicHost || '',
           dockerHost: cfg.dockerHost || '172.17.0.1',
           port: cfg.port,
         };
@@ -1090,6 +1057,15 @@ const server = http.createServer(async (req, res) => {
         return jsonRes(res, 200, { ok: true });
       }
 
+      if (action === 'chain/enable' && method === 'POST') {
+        const b = await readJson(req);
+        const node = cfg.chain.find((c) => c.providerId === b.providerId && c.modelId === b.modelId);
+        if (!node) return jsonRes(res, 404, { error: '链中没有该节点' });
+        node.enabled = !!b.enabled;
+        saveCfg(cfg);
+        return jsonRes(res, 200, { ok: true });
+      }
+
       if (action === 'chain/remove' && method === 'POST') {
         const b = await readJson(req);
         cfg.chain = cfg.chain.filter((c) => !(c.providerId === b.providerId && c.modelId === b.modelId));
@@ -1176,7 +1152,6 @@ const server = http.createServer(async (req, res) => {
       if (action === 'checkin/run' && method === 'POST') {
         // 直接跑 --now（跳过随机延迟），不走 systemd service，
         // 因为 service 里含 0~90 分钟随机等待，手动点击时等不起。
-        if (!WB_PROXY_DIR) return jsonRes(res, 400, { error: '未配置 WB_PROXY_DIR' });
         const cmd = 'cd ' + WB_PROXY_DIR
           + ' && nohup node checkin.mjs --now >> checkin.log 2>&1 &';
         const out = await sh(cmd);
@@ -1187,7 +1162,7 @@ const server = http.createServer(async (req, res) => {
       if (action === 'accounts' && method === 'GET') {
         // 余额是可选项：带 ?credit=1 才去查（要串行打上游，会慢一点）
         const wantCredit = url.searchParams.get('credit') === '1';
-        const sites = WB_SITES;
+        const sites = ['cn-cli', 'intl-work'];
         const out = {};
         const credits = {};
         for (const site of sites) {
@@ -1210,7 +1185,7 @@ const server = http.createServer(async (req, res) => {
 
       if (action === 'accounts/quota' && method === 'POST') {
         const b = await readJson(req);
-        const sites = b.site ? [String(b.site)] : WB_SITES;
+        const sites = b.site ? [String(b.site)] : ['cn-cli', 'intl-work'];
         const out = {};
         for (const site of sites) out[site] = await poolCreditMap(site);
         return jsonRes(res, 200, { ok: true, sites: out });
@@ -1222,7 +1197,6 @@ const server = http.createServer(async (req, res) => {
         const accId = String(b.accountId || '');
         if (!site || !accId) return jsonRes(res, 400, { error: 'site 和 accountId 必填' });
 
-        if (!WB_PROXY_DIR) return jsonRes(res, 400, { error: '未配置 WB_PROXY_DIR' });
         const p = path.join(WB_PROXY_DIR, `auth.${site}.pool.json`);
         let raw;
         try { raw = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return jsonRes(res, 404, { error: '账号池读取失败' }); }
@@ -1236,6 +1210,317 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(p, JSON.stringify(raw, null, 2), { mode: 0o600 });
 
         return jsonRes(res, 200, { ok: true, site, accountId: accId, enabled: acc.checkinEnabled });
+      }
+
+      /* ================= 账号管理：写操作 ================= */
+      /* 统一读取某类账号的原始 JSON */
+      function readAccFile(kind) {
+        if (kind === 'minimax') {
+          const p = path.join(ROOT, 'minimax-accounts.json');
+          try { return { file: p, data: JSON.parse(fs.readFileSync(p, 'utf8')) }; }
+          catch { return { file: p, data: { schemaVersion: 1, accounts: [] } }; }
+        }
+        if (kind === 'codearts') {
+          const p = path.join(ROOT, 'codearts-accounts.json');
+          try { return { file: p, data: JSON.parse(fs.readFileSync(p, 'utf8')) }; }
+          catch { return { file: p, data: { version: 1, order: [], accounts: {} } }; }
+        }
+        // workbuddy: site 必填
+        return null;
+      }
+
+      function writeJsonFile(p, obj, mode) {
+        fs.writeFileSync(p, JSON.stringify(obj, null, 2) + '\n', mode ? { mode } : undefined);
+      }
+
+      function normalizeWbAccounts(raw) {
+        if (!raw) return [];
+        if (Array.isArray(raw)) return raw;
+        if (raw.accounts && Array.isArray(raw.accounts)) return raw.accounts;
+        if (raw.accounts && typeof raw.accounts === 'object') return Object.values(raw.accounts);
+        return [raw];
+      }
+
+// 账号 OAuth 登录：启动 login.mjs、拿授权链接、轮询完成
+// 注入到 relay.mjs
+
+      /* ================= 账号添加：设备授权登录 ================= */
+      /* 用 login.mjs 的 device flow：后台起进程 -> 写 .login-state.json
+         -> 前端拿 authUrl -> 用户授权 -> 进程自动写入号池。 */
+
+      if (action === 'account/login-start' && method === 'POST') {
+        const b = await readJson(req);
+        const site = String(b.site || 'cn-cli');
+        const label = String(b.label || '').trim();
+        if (!['cn-cli', 'intl-work', 'intl-cli'].includes(site)) {
+          return jsonRes(res, 400, { error: 'site 必须是 cn-cli / intl-work / intl-cli' });
+        }
+
+        // 杀掉上一次还在跑的登录进程，避免堆叠
+        await sh("pkill -f 'login.mjs' 2>/dev/null || true", 8000);
+        try { fs.unlinkSync(path.join(WB_PROXY_DIR, '.login-state.json')); } catch {}
+
+        const logFile = path.join(WB_PROXY_DIR, '.login-run.log');
+        let cmd = 'cd ' + WB_PROXY_DIR + ' && nohup node login.mjs --site ' + site + ' --no-open';
+        if (label) cmd += ' --label ' + JSON.stringify(label);
+        cmd += ' > ' + logFile + ' 2>&1 &';
+        await sh(cmd, 10000);
+
+        // 等 authUrl 落盘（最多 12 秒）
+        const stateFile = path.join(WB_PROXY_DIR, '.login-state.json');
+        let authUrl = '';
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 300));
+          try {
+            const j = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+            if (j.authUrl) { authUrl = j.authUrl; break; }
+          } catch {}
+        }
+        if (!authUrl) {
+          let tail = '';
+          try { tail = fs.readFileSync(logFile, 'utf8').slice(-600); } catch {}
+          return jsonRes(res, 500, { error: '没能拿到授权链接', log: tail });
+        }
+        return jsonRes(res, 200, { ok: true, authUrl, site, label });
+      }
+
+      if (action === 'account/login-poll' && method === 'GET') {
+        const site = url.searchParams.get('site') || 'cn-cli';
+        // 进程是否还在跑
+        const ps = await sh("pgrep -f 'login.mjs' | head -1", 6000);
+        const running = !!ps.trim();
+        // 进程日志尾部
+        let logTail = '';
+        try {
+          logTail = fs.readFileSync(path.join(WB_PROXY_DIR, '.login-run.log'), 'utf8').slice(-1200);
+        } catch {}
+        // 已登录的账号数（对比开始前）
+        const pool = loadPool(site);
+        const finished = /登录成功|已加入号池|saved|成功/.test(logTail);
+        const failed = /登录失败|超时|error/i.test(logTail) && !running;
+        return jsonRes(res, 200, {
+          running, finished, failed,
+          accountCount: pool.length,
+          accounts: pool.map((a) => ({ id: a.id, label: a.label, enabled: a.enabled })),
+          log: logTail,
+        });
+      }
+
+      if (action === 'account/login-cancel' && method === 'POST') {
+        await sh("pkill -f 'login.mjs' 2>/dev/null || true", 8000);
+        return jsonRes(res, 200, { ok: true });
+      }
+
+      /* --- WorkBuddy 账号：新增 --- */
+      if (action === 'account/wb-add' && method === 'POST') {
+        const b = await readJson(req);
+        const site = String(b.site || '');
+        if (!['cn-cli', 'intl-work'].includes(site)) {
+          return jsonRes(res, 400, { error: 'site 必须是 cn-cli 或 intl-work' });
+        }
+        const label = String(b.label || '').trim();
+        const accessToken = String(b.accessToken || '').trim();
+        if (!accessToken) return jsonRes(res, 400, { error: 'accessToken 必填' });
+
+        const p = path.join(WB_PROXY_DIR, `auth.${site}.pool.json`);
+        let raw;
+        try { raw = JSON.parse(fs.readFileSync(p, 'utf8')); }
+        catch { raw = { version: 1, nextLabel: 1, accounts: [] }; }
+        const arr = normalizeWbAccounts(raw);
+        const id = 'acc_' + crypto.randomBytes(4).toString('hex');
+        const now = Date.now();
+        arr.push({
+          id,
+          label: label || ('账号 ' + arr.length),
+          nickname: label || ('账号 ' + arr.length),
+          accessToken,
+          refreshToken: String(b.refreshToken || ''),
+          expiresAt: Number(b.expiresAt) || (now + 30 * 86400000),
+          domain: String(b.domain || 'www.codebuddy.cn'),
+          savedAt: new Date(now).toISOString(),
+          enabled: true,
+          checkinEnabled: true,
+          failCount: 0,
+          exhaustedAt: null,
+          cooldownUntil: null,
+          addedAt: now,
+        });
+        if (raw.accounts && typeof raw.accounts === 'object' && !Array.isArray(raw.accounts)) {
+          raw.accounts[id] = arr[arr.length - 1];
+        } else {
+          raw.accounts = arr;
+        }
+        writeJsonFile(p, raw, 0o600);
+        return jsonRes(res, 200, { ok: true, id, site });
+      }
+
+      /* --- WorkBuddy 账号：更新 --- */
+      if (action === 'account/wb-update' && method === 'POST') {
+        const b = await readJson(req);
+        const site = String(b.site || '');
+        const accId = String(b.accountId || '');
+        if (!site || !accId) return jsonRes(res, 400, { error: 'site 和 accountId 必填' });
+        const p = path.join(WB_PROXY_DIR, `auth.${site}.pool.json`);
+        let raw;
+        try { raw = JSON.parse(fs.readFileSync(p, 'utf8')); }
+        catch { return jsonRes(res, 404, { error: '账号池读取失败' }); }
+        const arr = normalizeWbAccounts(raw);
+        const acc = arr.find((a) => a.id === accId);
+        if (!acc) return jsonRes(res, 404, { error: '账号不存在' });
+        if (b.label !== undefined) { acc.label = String(b.label); acc.nickname = String(b.label); }
+        if (b.accessToken) acc.accessToken = String(b.accessToken);
+        if (b.refreshToken) acc.refreshToken = String(b.refreshToken);
+        if (b.enabled !== undefined) acc.enabled = !!b.enabled;
+        if (b.checkinEnabled !== undefined) {
+          acc.checkinEnabled = !!b.checkinEnabled;
+          if (acc.checkinEnabled) delete acc.checkinDisabledReason;
+          else acc.checkinDisabledReason = '手动关闭';
+        }
+        if (b.resetCooldown) { acc.cooldownUntil = null; acc.failCount = 0; acc.exhaustedAt = null; }
+        writeJsonFile(p, raw, 0o600);
+        return jsonRes(res, 200, { ok: true });
+      }
+
+      /* --- WorkBuddy 账号：删除 --- */
+      if (action === 'account/wb-remove' && method === 'POST') {
+        const b = await readJson(req);
+        const site = String(b.site || '');
+        const accId = String(b.accountId || '');
+        if (!site || !accId) return jsonRes(res, 400, { error: 'site 和 accountId 必填' });
+        const p = path.join(WB_PROXY_DIR, `auth.${site}.pool.json`);
+        let raw;
+        try { raw = JSON.parse(fs.readFileSync(p, 'utf8')); }
+        catch { return jsonRes(res, 404, { error: '账号池读取失败' }); }
+        const arr = normalizeWbAccounts(raw).filter((a) => a.id !== accId);
+        if (raw.accounts && typeof raw.accounts === 'object' && !Array.isArray(raw.accounts)) {
+          raw.accounts = {};
+          for (const a of arr) raw.accounts[a.id] = a;
+        } else {
+          raw.accounts = arr;
+        }
+        writeJsonFile(p, raw, 0o600);
+        return jsonRes(res, 200, { ok: true });
+      }
+
+      /* --- MiniMax 账号 --- */
+      if (action === 'account/mm-list' && method === 'GET') {
+        const { data } = readAccFile('minimax');
+        const accounts = (data.accounts || []).map((a) => ({
+          id: a.id, label: a.label,
+          enabled: a.enabled !== false,
+          checkinEnabled: a.checkinEnabled !== false,
+          expiresAt: a.expiresAt || null,
+          hasAccessToken: !!a.accessToken,
+          hasRefreshToken: !!a.refreshToken,
+          lastCheckinAt: a.lastCheckinAt || null,
+          lastCheckinOk: a.lastCheckinOk === undefined ? null : !!a.lastCheckinOk,
+          lastCheckinMsg: a.lastCheckinMsg || '',
+          lastRefreshAt: a.lastRefreshAt || null,
+          lastRefreshOk: a.lastRefreshOk === undefined ? null : !!a.lastRefreshOk,
+          lastRefreshMsg: a.lastRefreshMsg || '',
+        }));
+        return jsonRes(res, 200, { accounts, updatedAt: data.updatedAt || null });
+      }
+
+      if (action === 'account/mm-add' && method === 'POST') {
+        const b = await readJson(req);
+        const accessToken = String(b.accessToken || '').trim();
+        if (!accessToken) return jsonRes(res, 400, { error: 'accessToken 必填' });
+        const { file, data } = readAccFile('minimax');
+        data.accounts = data.accounts || [];
+        const id = 'mm_' + crypto.randomBytes(4).toString('hex');
+        data.accounts.push({
+          id,
+          label: String(b.label || 'MiniMax'),
+          enabled: true,
+          checkinEnabled: true,
+          accessToken,
+          refreshToken: String(b.refreshToken || ''),
+          expiresAt: Number(b.expiresAt) || 0,
+        });
+        data.updatedAt = Date.now();
+        writeJsonFile(file, data, 0o600);
+        return jsonRes(res, 200, { ok: true, id });
+      }
+
+      if (action === 'account/mm-update' && method === 'POST') {
+        const b = await readJson(req);
+        const accId = String(b.accountId || '');
+        const { file, data } = readAccFile('minimax');
+        const acc = (data.accounts || []).find((a) => a.id === accId);
+        if (!acc) return jsonRes(res, 404, { error: '账号不存在' });
+        if (b.label !== undefined) acc.label = String(b.label);
+        if (b.accessToken) acc.accessToken = String(b.accessToken);
+        if (b.refreshToken) acc.refreshToken = String(b.refreshToken);
+        if (b.enabled !== undefined) acc.enabled = !!b.enabled;
+        if (b.checkinEnabled !== undefined) acc.checkinEnabled = !!b.checkinEnabled;
+        data.updatedAt = Date.now();
+        writeJsonFile(file, data, 0o600);
+        return jsonRes(res, 200, { ok: true });
+      }
+
+      if (action === 'account/mm-remove' && method === 'POST') {
+        const b = await readJson(req);
+        const accId = String(b.accountId || '');
+        const { file, data } = readAccFile('minimax');
+        const before = (data.accounts || []).length;
+        data.accounts = (data.accounts || []).filter((a) => a.id !== accId);
+        if (data.accounts.length === before) return jsonRes(res, 404, { error: '账号不存在' });
+        data.updatedAt = Date.now();
+        writeJsonFile(file, data, 0o600);
+        return jsonRes(res, 200, { ok: true });
+      }
+
+      /* --- CodeArts 账号 --- */
+      if (action === 'account/ca-list' && method === 'GET') {
+        const { data } = readAccFile('codearts');
+        const accs = data.accounts || {};
+        const order = Array.isArray(data.order) ? data.order : Object.keys(accs);
+        const list = order.filter((k) => accs[k]).map((k) => {
+          const a = accs[k];
+          const safe = { ...a };
+          for (const k of ['token', 'refreshToken', 'dpopKey', 'dpopPrivateKey',
+                           'secretAccessKey', 'accessKeyId', 'clientSecret']) {
+            delete safe[k];
+          }
+          return {
+            id: k,
+            label: a.label || a.name || k.slice(0, 8),
+            ...safe,
+            enabled: a.enabled !== false,
+            hasToken: !!a.token,
+            hasRefreshToken: !!a.refreshToken,
+            disabledReason: a.disabledReason || '',
+          };
+        });
+        return jsonRes(res, 200, { accounts: list });
+      }
+
+      if (action === 'account/ca-update' && method === 'POST') {
+        const b = await readJson(req);
+        const accId = String(b.accountId || '');
+        const { file, data } = readAccFile('codearts');
+        const acc = (data.accounts || {})[accId];
+        if (!acc) return jsonRes(res, 404, { error: '账号不存在' });
+        if (b.label !== undefined) acc.label = String(b.label);
+        if (b.enabled !== undefined) {
+          acc.enabled = !!b.enabled;
+          if (acc.enabled) delete acc.disabledReason;
+          else acc.disabledReason = String(b.disabledReason || '手动停用');
+        }
+        writeJsonFile(file, data);
+        return jsonRes(res, 200, { ok: true });
+      }
+
+      if (action === 'account/ca-remove' && method === 'POST') {
+        const b = await readJson(req);
+        const accId = String(b.accountId || '');
+        const { file, data } = readAccFile('codearts');
+        if (!(data.accounts || {})[accId]) return jsonRes(res, 404, { error: '账号不存在' });
+        delete data.accounts[accId];
+        data.order = (data.order || []).filter((k) => k !== accId);
+        writeJsonFile(file, data);
+        return jsonRes(res, 200, { ok: true });
       }
 
       // ---- 用量 ----

@@ -308,6 +308,30 @@ class YuWakePlugin(Star):
             except Exception:
                 return ""
 
+        def _onebot_token():
+            """按优先级找 OneBot HTTP token，绝不硬编码。
+
+            1) 环境变量 ONEBOT_TOKEN（推荐，在 docker run 或 compose 里配）
+            2) 插件自身配置（plugin_data 里的 json）
+            3) 留空 —— 调用会 401，但至少不泄露、也不会因 token 轮换而静默失效
+
+            注意：SnowLuma 的 onebot.json 在另一个容器里，这里读不到，
+            所以不要指望从磁盘路径拿到它。
+            """
+            import os
+            t = os.environ.get("ONEBOT_TOKEN", "").strip()
+            if t:
+                return t
+            try:
+                cfgp = os.path.join(os.path.dirname(__file__), "config.json")
+                with open(cfgp, encoding="utf-8") as f:
+                    t = (_json.load(f).get("onebot_token") or "").strip()
+                if t:
+                    return t
+            except Exception:
+                pass
+            return ""
+
         def onebot(action, payload=None):
             import urllib.request
             try:
@@ -315,7 +339,9 @@ class YuWakePlugin(Star):
                 data = _json.dumps(payload or {}).encode()
                 req = urllib.request.Request(url, data=data, method="POST")
                 req.add_header("Content-Type", "application/json")
-                req.add_header("Authorization", "Bearer " + os.environ.get("ONEBOT_TOKEN", ""))
+                _tk = _onebot_token()
+                if _tk:
+                    req.add_header("Authorization", "Bearer " + _tk)
                 return _json.loads(urllib.request.urlopen(req, timeout=6).read())
             except Exception as e:
                 return {"error": str(e)}

@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-/** *
- * Copyright (c) 2026 ZhengWill — MIT License (见仓库根目录 LICENSE)
- * 本文件为原创实现（接口经抓包实测），无第三方代码。
-
+/**
  * astrbot-tls.mjs —— AstrBot 面板的 HTTPS 前置代理
  * ------------------------------------------------------------------
  * 为什么不用 AstrBot 自带的 ssl.enable：
@@ -23,12 +20,50 @@ import fs from 'node:fs';
 
 const LISTEN_PORT = 8443;
 const UPSTREAM = 'http://127.0.0.1:6185';
-const CERT = process.env.TLS_CERT || '/root/certs/astrbot.crt';
-const KEY = process.env.TLS_KEY || '/root/certs/astrbot.key';
+const CERT = '/root/certs/astrbot.crt';
+const KEY = '/root/certs/astrbot.key';
 
 const opTS = { key: fs.readFileSync(KEY), cert: fs.readFileSync(CERT) };
 
+// 自动登录：现签 JWT，把 token 注进首页 HTML 的 localStorage，再让前端自己跳转。
+// 为什么不像 SnowLuma 那样直接 ?token=：
+// AstrBot 前端从 localStorage['token'] 读，不认 URL 参数。
+async function autoLogin(req, res) {
+  try {
+    const r = await fetch('http://127.0.0.1:6185/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: process.env.AB_USER || 'admin',
+        password: process.env.AB_PASS || '',
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const d = await r.json();
+    const token = d && d.data && d.data.token;
+    if (!token) {
+      res.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<meta charset="utf-8"><body style="font-family:system-ui;padding:40px">'
+        + '<h3>AstrBot auto-login failed</h3><p>'
+        + String((d && d.message) || 'unknown').replace(/[<>&]/g, '') + '</p></body>');
+    }
+    const up = await fetch('http://127.0.0.1:6185/', { signal: AbortSignal.timeout(15000) });
+    let html = await up.text();
+    const inject = '<script>try{localStorage.setItem("token",' + JSON.stringify(token)
+      + ');}catch(e){}location.replace("/");</script>';
+    html = html.includes('</head>') ? html.replace('</head>', inject + '</head>') : (inject + html);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(html);
+  } catch (e) {
+    res.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end('<meta charset="utf-8"><body style="font-family:system-ui;padding:40px">'
+      + '<h3>AstrBot unreachable</h3><p>'
+      + String(e).slice(0, 200).replace(/[<>&]/g, '') + '</p></body>');
+  }
+}
+
 const server = https.createServer(opTS, async (req, res) => {
+  if (req.url === '/go' || req.url === '/go/') return autoLogin(req, res);
   try {
     const chunks = [];
     for await (const c of req) chunks.push(c);

@@ -1,32 +1,3 @@
-# -*- coding: utf-8 -*-
-"""
-大肥鱼 · 唤醒与互动插件（astrbot_plugin_yu_wake）
-================================================================
-Copyright (c) 2026 ZhengWill — MIT License (见仓库根目录 LICENSE)
-
-给 QQ 机器人加「类人群聊行为」的 AstrBot 插件。解决四个具体问题：
-
-  1. 分层唤醒    —— 「大肥鱼」这种称呼必回；「白饭」这种高频词要看语境
-  2. 连续对话    —— 被叫醒后一段时间内持续参与，不用每句都点名
-  3. 主动发言    —— 按群设定概率主动插话，带节流防止刷屏
-  4. 防封控      —— 发言频率、连发、图片数量三重限制，模拟真人节奏
-
-附带几个实用指令：
-  #白饭    查模型用量（需要中转站 relay 配合）
-  #群分析  看本群活跃度
-  #醒醒    叫醒
-  #sl      SnowLuma 状态
-  #ping    存活检测
-
-【设计要点】
-· 强/弱两级唤醒词：「大肥鱼」唯一指向 → 必回；「白饭」多义 → 需配合疑问词
-· 发言节流仿照真人：总量低（4条/分、8条/10分）但允许连发
-· 戳一戳必回，但群聊中只能文字（OneBot 限制 poke 仅私聊可用）
-
-本文件为原创实现，未包含第三方源码。
-第三方致谢见 CREDITS.md
-"""
-import os
 import time
 import random
 import logging
@@ -68,15 +39,13 @@ class YuWakePlugin(Star):
         self.keywords = self.strong_keywords  # 兼容旧引用
         self.session_ttl = 300
         self._sessions = {}
-        # 主人 QQ 号 —— 改成你自己的，或用环境变量 OWNER_QQ 覆盖
-        _owner = os.environ.get("OWNER_QQ", "")
-        self.owner_ids = {_owner} if _owner else set()
+        self.owner_ids = {"3875309857"}
 
         # ===== 主动发言（学习「吃白饭的」：约 0.6 条/分钟，会沉默几分钟）=====
-        # 按群定制主动发言策略：{群号: (发言概率, 冷却秒数)}
-        # 留空则所有群用 default_profile。示例：
-        #   self.group_profiles = {"123456789": (0.35, 90)}
-        self.group_profiles = {}
+        self.group_profiles = {
+            "1108280931": (0.35, 90),    # DSHAPP6：35%，1.5分钟冷却
+            "1134236421": (0.50, 60),    # DSHAPP7：50%，1分钟冷却
+        }
         self.default_profile = (0.30, 120)
         self._last_proactive = {}
 
@@ -346,7 +315,7 @@ class YuWakePlugin(Star):
                 data = _json.dumps(payload or {}).encode()
                 req = urllib.request.Request(url, data=data, method="POST")
                 req.add_header("Content-Type", "application/json")
-                req.add_header("Authorization", "Bearer fisher2026token")
+                req.add_header("Authorization", "Bearer " + os.environ.get("ONEBOT_TOKEN", ""))
                 return _json.loads(urllib.request.urlopen(req, timeout=6).read())
             except Exception as e:
                 return {"error": str(e)}
@@ -394,7 +363,7 @@ class YuWakePlugin(Star):
                 return None
 
             _relay = _rj(("/AstrBot/data/relay-usage.json",
-                          os.environ.get("RELAY_USAGE_FILE", "/root/relay/relay-usage.json")))
+                          "/root/relay/relay-usage.json"))
             _legacy = _rj(("/AstrBot/data/usage.json",))
 
             days, chat_id, vis_id = {}, "", ""

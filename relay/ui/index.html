@@ -618,17 +618,16 @@
             </div>
             <div class="btn-row" style="margin:14px 0">
               <button class="btn primary" type="button" id="runCheckinBtn">▶ 立即执行一次</button>
-              <span class="f-hint" style="margin:0">上次执行：今天 08:05 · 自动</span>
+              <span class="f-hint" style="margin:0" id="checkinNextHint">读取中…</span>
             </div>
-            <label class="f-label">上次执行结果</label>
-            <div class="log-box" id="checkinLog"><span class="dim">[2026-11-29 08:05:01] 开始签到任务，共 5 个支持签到的账号（按下方账号管理里的分组和启用状态计算）</span>
-<span class="ok">[08:05:02] MiniMax · mm-zheng-main 签到成功 +400 积分（本周期第 5/7 天）</span>
-<span class="ok">[08:05:03] MiniMax · mm-zheng-backup 签到成功 +400 积分（本周期第 5/7 天）</span>
-<span class="ok">[08:05:03] WorkBuddy 国内版 · wb-cn-zheng-main 签到成功 +200 积分（本周期第 4/7 天）</span>
-<span class="ok">[08:05:04] WorkBuddy 国内版 · wb-cn-team-01 签到成功 +200 积分（本周期第 4/7 天）</span>
-<span class="ok">[08:05:04] 其他 · codearts-dev-01 签到成功 +100 积分（今日到期）</span>
-<span class="dim">[08:05:04] WorkBuddy 国际版不支持国内签到；硅基流动 / OpenRouter / DeepSeek 不支持签到，已跳过</span>
-<span class="ok">[08:05:05] 全部完成：成功 5 · 失败 0 · 共 +1,300 积分</span></div>
+
+            <label class="f-label">各供应商状态</label>
+            <div id="checkinGroups" style="display:grid;gap:8px;margin-bottom:16px">
+              <div class="dim" style="font-size:13px">读取中…</div>
+            </div>
+
+            <label class="f-label">最近执行记录</label>
+            <div class="log-box" id="checkinLog"><span class="dim">读取中…</span></div>
           </div>
 
           <div class="card">
@@ -651,8 +650,9 @@
             <div class="acct-filter" role="tablist" aria-label="按分组筛选账号">
               <button type="button" data-acct-filter="all" aria-selected="true">全部</button>
               <button type="button" data-acct-filter="minimax" aria-selected="false">MiniMax</button>
-              <button type="button" data-acct-filter="workbuddy-cn" aria-selected="false">WorkBuddy 国内版</button>
-              <button type="button" data-acct-filter="workbuddy-intl" aria-selected="false">WorkBuddy 国际版</button>
+              <button type="button" data-acct-filter="cn-cli" aria-selected="false">WorkBuddy 国内版</button>
+              <button type="button" data-acct-filter="intl-work" aria-selected="false">WorkBuddy 国际版</button>
+              <button type="button" data-acct-filter="codearts" aria-selected="false">CodeArts</button>
               <button type="button" data-acct-filter="other" aria-selected="false">其他供应商</button>
             </div>
             <input class="f-input acct-search" id="accountSearch" type="search" placeholder="搜索账号名 / 备注…" aria-label="搜索账号" />
@@ -2235,22 +2235,129 @@
 
 
       /* ================= 签到状态 ================= */
+      function fmtTime(ms) {
+        if (!ms) return '—';
+        var d = new Date(ms);
+        var today = new Date();
+        var sameDay = d.toDateString() === today.toDateString();
+        var hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        if (sameDay) return '今天 ' + hm;
+        return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + hm;
+      }
+
       function loadCheckin() {
         return rget('/checkin/status').then(function (s) {
           var tg = document.getElementById('autoCheckinToggle');
           if (tg) tg.checked = !!s.enabled;
+
+          /* 下次执行提示 */
+          var hint = document.getElementById('checkinNextHint');
+          if (hint) {
+            hint.textContent = s.nextRunAt
+              ? '下次执行：' + fmtTime(s.nextRunAt) + '（自动）'
+              : '没有启用中的签到任务';
+          }
+
+          /* 三家状态卡 */
+          var box = document.getElementById('checkinGroups');
+          if (box) {
+            var gs = s.groups || [];
+            if (!gs.length) {
+              box.innerHTML = '<div class="dim" style="font-size:13px">没有读到签到任务</div>';
+            } else {
+              box.innerHTML = gs.map(function (g) {
+                var cls = g.enabled ? 'b-healthy' : 'b-disabled';
+                var txt = g.enabled ? '已启用' : '已停用';
+                var okBadge = g.successCount > 0
+                  ? '<span class="badge b-healthy">今日 +' + g.successCount + '</span>' : '';
+                var failBadge = g.failCount > 0
+                  ? '<span class="badge b-down">失败 ' + g.failCount + '</span>' : '';
+                return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;'
+                     + 'padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg-soft)">'
+                     + '<b style="min-width:88px">' + esc(g.name) + '</b>'
+                     + '<span class="badge ' + cls + '">' + txt + '</span>'
+                     + okBadge + failBadge
+                     + '<span class="dim" style="font-size:12.5px;margin-left:auto">'
+                     + '上次 ' + fmtTime(g.lastRunAt) + ' · 下次 ' + fmtTime(g.nextRunAt)
+                     + '</span></div>';
+              }).join('');
+            }
+          }
+
+          /* 日志 */
           var log = document.getElementById('checkinLog');
           if (log) {
-            var lines = [];
-            if (s.lastRunAt) lines.push('上次执行：' + new Date(s.lastRunAt).toLocaleString('zh-CN'));
-            if (s.nextRunAt) lines.push('下次执行：' + new Date(s.nextRunAt).toLocaleString('zh-CN'));
-            if (s.successCount != null) lines.push('累计成功 ' + s.successCount + ' 次 · 失败 ' + (s.failCount || 0) + ' 次');
-            if (s.logTail) lines = lines.concat(String(s.logTail).split('\n').slice(-8));
-            log.textContent = lines.join('\n') || '暂无签到记录';
+            var raw = (s.log || '').trim();
+            if (!raw) {
+              log.innerHTML = '<span class="dim">今天还没有签到记录</span>';
+            } else {
+              log.innerHTML = raw.split('\n').slice(-14).map(function (ln) {
+                var cls = 'dim';
+                if (/✅|成功|\+\d+ 积分/.test(ln)) cls = 'ok';
+                else if (/❌|失败|error|放弃/i.test(ln)) cls = 'bad';
+                else if (/跳过|已签/.test(ln)) cls = 'dim';
+                return '<span class="' + cls + '">' + esc(ln) + '</span>';
+              }).join('\n');
+            }
           }
           return s;
-        }).catch(function(e){ console.warn('checkin:', e); });
+        }).catch(function (e) {
+          console.warn('checkin:', e);
+          var log = document.getElementById('checkinLog');
+          if (log) log.innerHTML = '<span class="bad">签到状态读取失败：' + esc(String(e && e.message || e)) + '</span>';
+        });
       }
+
+      /* ---- 签到：开关 + 立即执行（之前完全没绑定，点了没反应）---- */
+      function bindCheckinControls() {
+        var tg = document.getElementById('autoCheckinToggle');
+        if (tg && !tg.dataset.bound) {
+          tg.dataset.bound = '1';
+          tg.addEventListener('change', function () {
+            var on = tg.checked;
+            tg.disabled = true;
+            rpost('/checkin/toggle', { enabled: on })
+              .then(function () {
+                toast(on ? '自动签到已开启' : '自动签到已关闭');
+                return loadCheckin();
+              })
+              .catch(function (e) {
+                tg.checked = !on;
+                toast('切换失败：' + (e.message || e), true);
+              })
+              .then(function () { tg.disabled = false; });
+          });
+        }
+
+        var btn = document.getElementById('runCheckinBtn');
+        if (btn && !btn.dataset.bound) {
+          btn.dataset.bound = '1';
+          btn.addEventListener('click', function () {
+            var old = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '执行中…';
+            rpost('/checkin/run', {})
+              .then(function () {
+                toast('签到任务已触发，稍后自动刷新结果');
+                // 签到要跑一会儿，轮询几次把结果读出来
+                var n = 0;
+                var iv = setInterval(function () {
+                  n++;
+                  loadCheckin();
+                  if (n >= 8) clearInterval(iv);
+                }, 4000);
+              })
+              .catch(function (e) {
+                toast('触发失败：' + (e.message || e), true);
+              })
+              .then(function () {
+                btn.disabled = false;
+                btn.textContent = old;
+              });
+          });
+        }
+      }
+
 
       /* ================= 账号池（真实数据）================= */
       function mapAccounts(raw) {
@@ -2265,9 +2372,21 @@
               : cooling ? '受限'
               : '可用';
             var exp = a.expiresAt ? new Date(a.expiresAt).toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '';
+            /* QQ 昵称爱用不可见字符占位（U+3164 韩文填充符、全角空格等），
+               这类名字在界面上就是一片空白，必须剥掉后判空。 */
+            function visibleName(s) {
+              var v = String(s || '');
+              /* U+3164/FFA0 是韩文填充符，U+115F/1160 是谚文字母填充，
+                 U+2800 盲文空白，U+180E 蒙古文元音分隔符，都不算可见 */
+              var stripped = v.replace(/[\u0000-\u0020\u00a0\u115f\u1160\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f\u2800\u3000\u3164\ufeff\uffa0]/g, '');
+              return stripped ? v.trim() : '';
+            }
+            var shown = visibleName(a.nickname);
+            if (!shown) shown = visibleName(a.label);
+            if (!shown) shown = '账号 ' + String(a.id || '').slice(-6);
             out.push({
               id: a.id,
-              name: a.nickname || a.label || a.id,
+              name: shown,
               group: site,
               login: a.domain || '',
               status: status,
@@ -2428,6 +2547,7 @@
           }
           syncImgCost();
           loadAccounts().catch(function(e){ console.warn('accounts:', e); });
+          bindCheckinControls();
           loadCheckin().catch(function(e){ console.warn('checkin:', e); });
           fillVisionOptions(RS);
           /* 链面板上的按钮 */

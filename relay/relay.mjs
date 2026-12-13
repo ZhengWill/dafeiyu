@@ -769,13 +769,80 @@ function loadPool(site) {
 }
 
 async function checkinStatus() {
-  const [timer, last] = await Promise.all([
-    sh('systemctl --user is-enabled workbuddy-checkin.timer 2>&1'),
-    sh('systemctl --user show workbuddy-checkin.timer -p NextElapseUSecRealtime --value 2>&1'),
-  ]);
-  let log = '';
-  try { log = fs.readFileSync(path.join(WB_PROXY_DIR, 'checkin.log'), 'utf8').split('\n').slice(-14).join('\n'); } catch {}
-  return { enabled: timer.trim() === 'enabled', next: last.trim(), log };
+  const SOURCES = [
+    { key: 'workbuddy', name: 'WorkBuddy', timer: 'workbuddy-checkin',
+      log: path.join(WB_PROXY_DIR, 'checkin.log') },
+    { key: 'minimax', name: 'MiniMax', timer: 'minimax-checkin',
+      log: '/root/relay/minimax-checkin.log' },
+    { key: 'codearts', name: 'CodeArts', timer: 'codearts-checkin',
+      log: '/root/relay/codearts-checkin.log' },
+  ];
+
+  const groups = [];
+  let earliestNext = null;
+
+  for (const s of SOURCES) {
+    const [en, nx, la] = await Promise.all([
+      sh('systemctl --user is-enabled ' + s.timer + '.timer 2>&1'),
+      sh('systemctl --user show ' + s.timer + '.timer -p NextElapseUSecRealtime --value 2>&1'),
+      sh('systemctl --user show ' + s.timer + '.timer -p LastTriggerUSec --value 2>&1'),
+    ]);
+
+    let lines = [];
+    try {
+      lines = fs.readFileSync(s.log, 'utf8')
+        .split('\n')
+        .filter((x) => x.trim())
+        .slice(-40);
+    } catch {}
+
+    // 从日志里数今天成功/失败次数
+    const today = new Date().toISOString().slice(0, 10);
+    const todayTag = today.slice(0, 4) + '/' + today.slice(5, 7) + '/' + today.slice(8, 10);
+    let okToday = 0, failToday = 0;
+    for (const ln of lines) {
+      if (!ln.startsWith('[' + todayTag)) continue;
+      if (ln.includes('✅')) okToday++;
+      else if (/失败|error|❌/i.test(ln)) failToday++;
+    }
+
+    const nextStr = (nx || '').trim();
+    const lastStr = (la || '').trim();
+    const nextMs = nextStr && !nextStr.startsWith('n/a')
+      ? Date.parse(nextStr.replace(' CST', ' GMT+0800')) : null;
+    const lastMs = lastStr && !lastStr.startsWith('n/a')
+      ? Date.parse(lastStr.replace(' CST', ' GMT+0800')) : null;
+
+    if (nextMs && (!earliestNext || nextMs < earliestNext)) earliestNext = nextMs;
+
+    groups.push({
+      key: s.key,
+      name: s.name,
+      enabled: en.trim() === 'enabled',
+      nextRunAt: isNaN(nextMs) ? null : nextMs,
+      lastRunAt: isNaN(lastMs) ? null : lastMs,
+      successCount: okToday,
+      failCount: failToday,
+      logTail: lines.slice(-8).join('\n'),
+    });
+  }
+
+  // 合并日志：按时间排序取最近 14 行
+  const allLines = [];
+  for (const g of groups) {
+    for (const ln of (g.logTail || '').split('\n')) {
+      if (ln.trim()) allLines.push(ln);
+    }
+  }
+
+  return {
+    enabled: groups.some((g) => g.enabled),
+    groups,
+    nextRunAt: earliestNext,
+    // 兼容旧前端字段
+    next: groups.map((g) => g.name + ': ' + (g.enabled ? '已启用' : '已停用')).join(' · '),
+    log: allLines.slice(-14).join('\n'),
+  };
 }
 
 async function sh(cmd, timeout = 20000) {

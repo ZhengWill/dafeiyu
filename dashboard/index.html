@@ -10,7 +10,7 @@
 /* 首屏定主题：避免闪白。偏好存 localStorage，默认跟随系统 */
 (function(){
   try{
-    var pref = localStorage.getItem('dfy-theme-pref') || 'system';
+    var pref = (localStorage.getItem('dfy-theme-pref') || localStorage.getItem('dafeiyu-theme') || localStorage.getItem('dfy_theme')) || 'system';
     var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     var resolved = pref === 'system' ? (dark ? 'dark' : 'light') : pref;
     document.documentElement.setAttribute('data-theme-pref', pref);
@@ -195,6 +195,9 @@
   .bot-meta .mono{font-family:var(--mono); font-size:12.5px}
   .health-strip{display:flex; align-items:center; gap:10px; margin-top:11px; font-size:12.5px; color:var(--warn); background:var(--warn-soft); border:1px solid rgba(245,165,36,.3); border-radius:var(--radius-s); padding:7px 12px}
   .health-strip svg{flex:none}
+  .health-strip[hidden]{display:none}
+  .status-pill.off{color:var(--bad);background:var(--bad-soft);border-color:rgba(239,68,68,.35)}
+  .status-pill.unknown{color:var(--text-3);background:var(--seg-bg);border-color:var(--border)}
 
   /* ---------- 服务 ---------- */
   .svc-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:12px}
@@ -351,31 +354,33 @@
   <section class="card bot-card tilt" id="botCard" aria-label="机器人状态">
     <div class="tilt-inner">
       <div class="bot-main">
-        <div class="avatar" aria-hidden="true">🐟<span class="presence"></span></div>
+        <div class="avatar" aria-hidden="true">🐟<span class="presence" id="presenceDot" style="background:var(--text-3)"></span></div>
         <div class="bot-id">
           <div class="bot-name-row">
-            <h2 class="bot-name">大肥鱼</h2>
-            <span class="status-pill"><span class="dot ok pulse" aria-hidden="true"></span>在线</span>
+            <h2 class="bot-name" id="botName">大肥鱼</h2>
+            <span class="status-pill unknown" id="botPill"><span class="dot off" aria-hidden="true"></span>检查中…</span>
           </div>
-          <p class="bot-sub">QQ <b class="num">2847 3916 05</b> · 当前人设 <b>「毒舌但靠谱的群友」</b> · 协议端连接稳定，消息收发正常</p>
+          <p class="bot-sub" id="botSub">正在读取 QQ 登录状态与人设…</p>
         </div>
         <div class="bot-stats">
-          <div class="stat"><label>已运行</label><div class="v num tick" id="statUptime">6 天 14 时</div></div>
-          <div class="stat"><label>今日消息</label><div class="v num tick" id="statMsg">1.28 万</div></div>
-          <div class="stat"><label>今日调用模型</label><div class="v num tick" id="statCalls">3,842 <small>次</small></div></div>
-          <div class="stat"><label>平均响应</label><div class="v num tick" id="statLatency">1.6 <small>秒</small></div></div>
+          <div class="stat"><label>Bot 已运行</label><div class="v num tick" id="statUptime">—</div></div>
+          <div class="stat"><label id="statMsgLabel">今日消息</label><div class="v num tick" id="statMsg">—</div></div>
+          <div class="stat"><label>今日调用模型</label><div class="v num tick" id="statCalls">—</div></div>
+          <div class="stat"><label>平均响应</label><div class="v num tick" id="statLatency">—</div></div>
         </div>
       </div>
       <div class="bot-meta">
-        <span>当前模型 <b class="mono" id="curModel">deepseek-chat · 经中转站</b></span>
+        <span>当前模型 <b class="mono" id="curModel">—</b></span>
         <span>框架版本 <b id="botVersion">—</b></span>
         <span>所在群 <b class="num" id="botGroups">—</b></span>
         <span>插件 <b class="num" id="botPlugins">—</b></span>
-        <span>上次重启 <b class="num" id="botRestart">—</b></span>
+        <span>Bot 上次重启 <b class="num" id="botRestart">—</b></span>
+        <span>主机已运行 <b class="num" id="hostUptime">—</b></span>
+        <span>消息口径 <b id="msgScope">—</b></span>
       </div>
-      <div class="health-strip" role="status">
+      <div class="health-strip" id="healthStrip" role="status" hidden>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
-        <span><b>唯一需要注意：</b>服务器内存已用 <b class="num">91%</b>，接近上限。Bot 本身运行正常，若再开新服务建议先清缓存或加交换分区。</span>
+        <span id="healthStripText"></span>
       </div>
     </div>
   </section>
@@ -385,9 +390,9 @@
         <span><b>SnowLuma 协议端</b><small>QQ 登录状态与消息通道 · :5099</small></span>
         <span class="arr" aria-hidden="true">→</span>
       </a>
-      <a class="card" href="/ab/" target="_blank" rel="noopener">
+      <a class="card" href="https://8.163.104.234:6185" target="_blank" rel="noopener">
         <span class="q-ico" aria-hidden="true">🤖</span>
-        <span><b>AstrBot 框架</b><small>人设、插件与对话管理 · :8443</small></span>
+        <span><b>AstrBot 框架</b><small>人设、插件与对话管理 · :6185</small></span>
         <span class="arr" aria-hidden="true">→</span>
       </a>
       <a class="card" href="/relay/">
@@ -411,18 +416,18 @@
         <div class="svc-top">
           <span class="svc-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/></svg></span>
           <span class="svc-name">SnowLuma</span>
-          <span class="tag ok"><span class="dot ok"></span>运行中</span>
+          <span class="tag off"><span class="dot off"></span>检查中…</span>
         </div>
         <p class="svc-desc">QQ 协议端 —— 负责登录 QQ、收发消息，是整条链路的入口。</p>
         <div class="svc-foot"><span id="svcPort0">:—</span><span class="svc-uptime">—</span><span class="go">管理界面 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
       </div>
     </a>
-    <a class="card svc tilt" href="/ab/" target="_blank" rel="noopener" aria-label="打开 AstrBot 管理界面">
+    <a class="card svc tilt" href="https://8.163.104.234:6185" target="_blank" rel="noopener" aria-label="打开 AstrBot 管理界面">
       <div class="tilt-inner">
         <div class="svc-top">
           <span class="svc-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M8 4h8"/><circle cx="9" cy="14" r="1" fill="currentColor"/><circle cx="15" cy="14" r="1" fill="currentColor"/></svg></span>
           <span class="svc-name">AstrBot</span>
-          <span class="tag ok"><span class="dot ok"></span>运行中</span>
+          <span class="tag off"><span class="dot off"></span>检查中…</span>
         </div>
         <p class="svc-desc">机器人框架 —— 人设、插件与对话逻辑都在这里跑。</p>
         <div class="svc-foot"><span id="svcPort1">:—</span><span class="svc-uptime">—</span><span class="go">管理界面 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
@@ -433,52 +438,52 @@
         <div class="svc-top">
           <span class="svc-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M17 2.5 21 6.5l-4 4"/><path d="M3 12.5v-1a5 5 0 0 1 5-5h13"/><path d="m7 21.5-4-4 4-4"/><path d="M21 11.5v1a5 5 0 0 1-5 5H3"/></svg></span>
           <span class="svc-name">中转站</span>
-          <span class="tag ok"><span class="dot ok"></span>运行中</span>
+          <span class="tag off"><span class="dot off"></span>检查中…</span>
         </div>
         <p class="svc-desc">模型网关 —— 统一转发各家模型请求、管理账号池与额度。</p>
-        <div class="svc-foot"><span id="svcPort2">:3000</span><span class="svc-uptime">—</span><span class="go">管理界面 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+        <div class="svc-foot"><span id="svcPort2">:—</span><span class="svc-uptime">—</span><span class="go">管理界面 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
       </div>
     </a>
   </section>
 
   <!-- 3 · 服务器体检 -->
-  <div class="sec-head"><h2>服务器体检</h2><span>2 核 · 2G 内存小机器，内存与磁盘长期贴近上限</span><span class="right">阈值：≥85% 警告 · ≥95% 故障</span></div>
+  <div class="sec-head"><h2>服务器体检</h2><span id="healthSub">正在读取主机指标…</span><span class="right">阈值：≥85% 警告 · ≥95% 故障</span></div>
   <section class="health-grid" aria-label="服务器体检">
-    <div class="card metric">
-      <div class="metric-top">CPU 使用率<span class="tag ok">正常</span></div>
-      <div class="metric-val num tick" id="mCpu">23<small>%</small></div>
-      <div class="metric-sub">2 核 · 负载平稳，无异常进程
-      <div class="bar"><i id="cpuBar" style="width:0%"></i></div></div>
+    <div class="card metric" id="cpuCard">
+      <div class="metric-top">CPU 使用率<span class="tag off" id="cpuTag">检查中…</span></div>
+      <div class="metric-val num tick" id="mCpu">—</div>
+      <div class="metric-sub" id="cpuSub">—</div>
+      <div class="bar"><i id="cpuBar" style="width:0%"></i></div>
       <div class="spark" id="cpuSpark" aria-hidden="true"></div>
     </div>
-    <div class="card metric warn-card">
-      <div class="metric-top">内存 ⚠ 重点盯防<span class="tag warn">警告 · 快满了</span></div>
-      <div class="metric-val num tick" id="mMem">1.82<small> G / 2 G</small></div>
+    <div class="card metric" id="memCard">
+      <div class="metric-top">内存<span class="tag off" id="memTag">检查中…</span></div>
+      <div class="metric-val num tick" id="mMem">—</div>
       <div class="metric-sub" id="memSub">—</div>
-      <div class="bar"><i class="warn" id="memBar" style="width:91%"></i></div>
+      <div class="bar"><i id="memBar" style="width:0%"></i></div>
     </div>
-    <div class="card metric warn-card" style="border-color:rgba(245,165,36,.3)">
-      <div class="metric-top">磁盘<span class="tag warn">警告 · 快满了</span></div>
-      <div class="metric-val num tick" id="mDisk">35.4<small> G / 40 G</small></div>
+    <div class="card metric" id="diskCard">
+      <div class="metric-top">磁盘<span class="tag off" id="diskTag">检查中…</span></div>
+      <div class="metric-val num tick" id="mDisk">—</div>
       <div class="metric-sub" id="diskSub">—</div>
-      <div class="bar"><i class="warn" id="diskBar" style="width:88%"></i></div>
+      <div class="bar"><i id="diskBar" style="width:0%"></i></div>
     </div>
-    <div class="card metric">
-      <div class="metric-top">系统负载（1 分钟）<span class="tag ok">正常</span></div>
-      <div class="metric-val num tick" id="mLoad">0.42</div>
-      <div class="metric-sub">5 分钟 <span class="num">0.38</span> · 15 分钟 <span class="num">0.31</span>，远低于 2 核上限</div>
-      <div class="bar"><i id="loadBar" style="width:21%"></i></div>
+    <div class="card metric" id="loadCard">
+      <div class="metric-top">系统负载（1 分钟）<span class="tag off" id="loadTag">检查中…</span></div>
+      <div class="metric-val num tick" id="mLoad">—</div>
+      <div class="metric-sub" id="loadSub">—</div>
+      <div class="bar"><i id="loadBar" style="width:0%"></i></div>
     </div>
-    <div class="card metric">
-      <div class="metric-top">交换分区 Swap<span class="tag ok">正常</span></div>
-      <div class="metric-val num tick" id="mSwap">312<small> MB / 1 G</small></div>
-      <div class="metric-sub">已用 <b class="num">30%</b>。内存吃紧时在兜底，频繁换页会让回复变慢。</div>
-      <div class="bar"><i id="swapBar" style="width:30%"></i></div>
+    <div class="card metric" id="swapCard">
+      <div class="metric-top">交换分区 Swap<span class="tag off" id="swapTag">检查中…</span></div>
+      <div class="metric-val num tick" id="mSwap">—</div>
+      <div class="metric-sub" id="swapSub">—</div>
+      <div class="bar"><i id="swapBar" style="width:0%"></i></div>
     </div>
-    <div class="card metric">
-      <div class="metric-top">服务器运行时长<span class="tag ok">稳定</span></div>
-      <div class="metric-val num tick" id="mUptime">13 天 06 时</div>
-      <div class="metric-sub">上次重启 11 月 16 日 · 内核 6.8.0 · 待重启更新 0 个</div>
+    <div class="card metric" id="uptimeCard">
+      <div class="metric-top">主机运行时长<span class="tag off" id="uptimeTag">检查中…</span></div>
+      <div class="metric-val num tick" id="mUptime">—</div>
+      <div class="metric-sub" id="uptimeSub">—</div>
       <div class="bar"><i style="width:100%; background:var(--accent); opacity:.6"></i></div>
     </div>
   </section>
@@ -486,53 +491,9 @@
   <!-- 4 · 模型账号池 + 5 · 实时日志 -->
   <div class="row-bottom">
   <div>
-  <div class="sec-head" style="margin-top:15px"><h2>模型账号池</h2><span>额度含义，不只是数字</span><span class="right num">3 可用 / 1 受限 / 1 停用</span></div>
-  <section class="card pool" aria-label="模型账号池">
-    <div class="pool-row">
-      <div class="pool-name">硅基流动<small>主力 · deepseek / qwen</small></div>
-      <div class="st"><span class="tag ok"><span class="dot ok"></span>可用</span></div>
-      <div class="pool-bar-cell">
-        <div class="pool-note">余额按量扣费，当前用量约 <b>¥6/天</b>，<span class="hl-ok">还能撑约 6 天</span>，下周记得充值。</div>
-        <div class="bar"><i style="width:64%"></i></div>
-      </div>
-      <div class="pool-amt"><span class="v num">¥38.60</span><small>余额 · 约 64%</small></div>
-    </div>
-    <div class="pool-row">
-      <div class="pool-name">每日福利站<span class="rule-badge exp">次日清零</span><small>靠签到领 · gpt 系模型</small></div>
-      <div class="st"><span class="tag warn"><span class="dot warn"></span>可用 · 未签到</span></div>
-      <div class="pool-bar-cell">
-        <div class="pool-note">这家额度 <b>明天 00:00 全部作废</b>，不用就浪费；而且<span class="hl-warn">今天还没签到</span>，不签到明天一点都没有 —— 现在就去领。</div>
-        <div class="bar"><i class="warn" style="width:84%"></i></div>
-      </div>
-      <div class="pool-amt"><span class="v num">420<small> / 500</small></span><small>今日额度 · 今晚到期</small></div>
-    </div>
-    <div class="pool-row">
-      <div class="pool-name">攒点站<span class="rule-badge acc">永久累积</span><small>签到攒点 · claude 系模型</small></div>
-      <div class="st"><span class="tag ok"><span class="dot ok"></span>可用 · 已签到</span></div>
-      <div class="pool-bar-cell">
-        <div class="pool-note">这家点数 <b>永久累积、永不过期</b>，每天签到 +50，攒着就是存款。已攒 <span class="hl-ok">3,284 点</span>，够高峰期顶一阵。</div>
-        <div class="bar"><i style="width:66%"></i></div>
-      </div>
-      <div class="pool-amt"><span class="v num">3,284</span><small>累积点数 · 目标 5,000</small></div>
-    </div>
-    <div class="pool-row">
-      <div class="pool-name">智谱开放平台<small>备用 · glm-4-flash</small></div>
-      <div class="st"><span class="tag bad"><span class="dot bad"></span>受限</span></div>
-      <div class="pool-bar-cell">
-        <div class="pool-note">本月免费额度只剩 <span class="hl-warn">8%</span>，且正在被限流（429）。已自动降权，主力流量不会走它，<b>下月 1 日恢复</b>。</div>
-        <div class="bar"><i class="bad" style="width:8%"></i></div>
-      </div>
-      <div class="pool-amt"><span class="v num">8<small>%</small></span><small>本月额度剩余</small></div>
-    </div>
-    <div class="pool-row">
-      <div class="pool-name">旧中转账号<small>历史遗留 · 已迁移</small></div>
-      <div class="st"><span class="tag off"><span class="dot off"></span>已停用</span></div>
-      <div class="pool-bar-cell">
-        <div class="pool-note">手动停用，不参与调度。密钥已失效，留着只是做个记录，随时可删。</div>
-        <div class="bar"><i style="width:0%"></i></div>
-      </div>
-      <div class="pool-amt"><span class="v num">—</span><small>不计入额度</small></div>
-    </div>
+  <div class="sec-head" style="margin-top:15px"><h2>模型账号池</h2><span>WorkBuddy 真实账号 · 接口未提供额度/到期时标注无数据</span><span class="right num" id="poolSummary">正在读取…</span></div>
+  <section class="card pool" id="poolList" aria-label="模型账号池">
+    <div class="pool-row"><div class="pool-name">正在读取账号池…</div><div class="st"></div><div class="pool-bar-cell"><div class="pool-note">数据来自后端 /api/pool</div></div><div class="pool-amt"><span class="v num">—</span></div></div>
   </section>
   </div>
   <div>
@@ -553,7 +514,7 @@
       <div class="log-body" id="logBody" aria-live="off" aria-label="实时日志"></div>
       <div class="log-foot">
         <span><span class="dot ok pulse" style="display:inline-block;vertical-align:0"></span> <span id="logState">正在接收…</span></span>
-        <span>来源：docker logs -f</span>
+        <span>来源：容器/服务日志尾部轮询</span>
         <span class="num" id="logCount">已显示 0 行</span>
       </div>
     </div>
@@ -561,7 +522,7 @@
   </div>
 
   <footer>
-    大肥鱼控制台 · 演示数据，约每 5 秒自动刷新一次 · 上次刷新 <span class="mono num" id="lastRefresh">—</span>
+    大肥鱼控制台 · 真实数据，约每 5 秒自动刷新一次（账号池约 60 秒、群数约 120 秒缓存） · 上次刷新 <span class="mono num" id="lastRefresh">—</span>
   </footer>
 </div>
 
@@ -646,9 +607,9 @@
   tickClock(); setInterval(tickClock, 1000);
 
   /* ============ CPU 火花图 ============ */
-  var spark = $('#cpuSpark'), cpuHist = [18,22,26,20,31,24,19,23,28,21,25,23];
+  var spark = $('#cpuSpark'), cpuHist = []; /* 本页打开后真实采样累积，初始不画假线 */
   function drawSpark(){
-    spark.innerHTML = cpuHist.map(function(v){ return '<i style="height:' + Math.max(10, v) + '%"></i>'; }).join('');
+    spark.innerHTML = cpuHist.map(function(v){ return '<i style="height:' + Math.max(8, v) + '%" title="' + v + '%"></i>'; }).join('');
   }
   drawSpark();
 
@@ -657,14 +618,7 @@
   function setText(el, txt){ if (el && el.textContent !== txt){ el.textContent = txt; bump(el); } }
   function fmtWan(n){ return n >= 10000 ? (n/10000).toFixed(2).replace(/\.?0+$/,'') + ' 万' : String(n); }
 
-  var state = { cpu:23, load:0.42, mem:1.82, swap:312, msg:12840, calls:3842, latency:1.6, disk:31.2 };
-  var startTime = Date.now() - (6*24*3600 + 14*3600 + 22*60) * 1000; /* 演示：已运行时长起点 */
-  function fmtUptime(ms){
-    var s = Math.floor(ms/1000), d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
-    return d + ' 天 ' + (h<10?'0':'') + h + ' 时' + (d===0 ? ' ' + (m<10?'0':'') + m + ' 分' : '');
-  }
   /* ============ 真实数据接入 ============ */
-  var MINIMAX_BASE = '';   /* 同源，无需前缀 */
 
   function api(path){
     return fetch(path, {credentials:'same-origin', headers:{'Accept':'application/json'}})
@@ -708,8 +662,11 @@
       if (!card) return;
       var tag = card.querySelector('.tag');
       if (tag) {
-        tag.className = 'tag ' + (d.up ? 'ok' : 'bad');
-        tag.innerHTML = '<span class="dot ' + (d.up ? 'ok' : 'bad') + '"></span>' + (d.up ? '运行中' : '已停止');
+        var cls = 'bad', txt = '已停止';
+        if (d.up && k === 'snowluma' && d.loggedIn === false) { cls = 'warn'; txt = '运行中 · QQ 未登录'; }
+        else if (d.up) { cls = 'ok'; txt = '运行中'; }
+        tag.className = 'tag ' + cls;
+        tag.innerHTML = '<span class="dot ' + cls + '"></span>' + txt;
       }
       var foot = card.querySelector('.svc-foot');
       if (foot) {
@@ -732,76 +689,225 @@
 
   var lastOk = null;
 
+  /* 阈值标签：≥95 故障 / ≥85 警告 / 否则正常（pct 为占上限百分比） */
+  function pctCls(pct){ return pct >= 95 ? 'bad' : (pct >= 85 ? 'warn' : 'ok'); }
+  function setPctTag(id, pct){
+    var el = $(id); if (!el) return;
+    if (pct == null || isNaN(pct)) { el.className = 'tag off'; el.textContent = '无数据'; return; }
+    var cls = pctCls(pct);
+    el.className = 'tag ' + cls;
+    el.textContent = cls === 'bad' ? '故障 · ≥95%' : (cls === 'warn' ? '警告 · ≥85%' : '正常');
+  }
+  function setBar(id, pct){
+    var el = $(id); if (!el) return;
+    el.style.width = Math.max(0, Math.min(100, pct || 0)) + '%';
+    el.className = pct == null ? '' : (pctCls(pct) === 'ok' ? '' : pctCls(pct));
+  }
+  function fmtClock(ms){
+    if (!ms) return '—';
+    var d = new Date(ms), pp = function(n){ return (n<10?'0':'')+n; };
+    return pp(d.getHours()) + ':' + pp(d.getMinutes());
+  }
+  function fmtDateTime(ms){
+    if (!ms) return '—';
+    var d = new Date(ms), pp = function(n){ return (n<10?'0':'')+n; };
+    return (d.getMonth()+1) + ' 月 ' + d.getDate() + ' 日 ' + pp(d.getHours()) + ':' + pp(d.getMinutes());
+  }
+
+  /* 模型账号池：真实 pool 渲染。接口无额度/到期 -> 明确标注无数据，不画假进度。 */
+  function poolClass(status){
+    var st = String(status || '');
+    if (/可用|正常|已登录/.test(st)) return 'ok';
+    if (/禁用|停用/.test(st)) return 'off';
+    if (/受限|限流/.test(st)) return 'warn';
+    if (/异常|错误|失效|失败/.test(st)) return 'bad';
+    return 'warn';
+  }
+  function cleanName(n){
+    var t = String(n || '').replace(/[\u3164\u200b-\u200f\ufeff]/g, '').trim();
+    return t || '(未命名账号)';
+  }
+  function renderPool(pool){
+    var box = $('#poolList'); if (!box) return;
+    if (!Array.isArray(pool) || !pool.length) {
+      box.innerHTML = '<div class="pool-row"><div class="pool-name">账号池无数据</div>'
+        + '<div class="st"><span class="tag off"><span class="dot off"></span>无数据</span></div>'
+        + '<div class="pool-bar-cell"><div class="pool-note">后端 /api/pool 未返回账号，稍后自动重试。</div></div>'
+        + '<div class="pool-amt"><span class="v num">—</span><small>额度无数据</small></div></div>';
+      setTxt('#poolSummary', '无数据');
+      return;
+    }
+    var total = 0, counts = { ok: 0, off: 0, warn: 0, bad: 0 };
+    var html = '';
+    pool.forEach(function(site){
+      var accts = site.accounts || [];
+      if (!accts.length) {
+        html += '<div class="pool-row"><div class="pool-name">' + esc(site.label || site.site || '未知站点')
+          + '<small>' + esc(site.site || '') + '</small></div>'
+          + '<div class="st"><span class="tag off"><span class="dot off"></span>无账号</span></div>'
+          + '<div class="pool-bar-cell"><div class="pool-note">接口返回 0 个账号；额度/到期无数据。</div></div>'
+          + '<div class="pool-amt"><span class="v num">—</span><small>额度无数据</small></div></div>';
+        return;
+      }
+      accts.forEach(function(a){
+        total++;
+        var cls = poolClass(a.status);
+        counts[cls]++;
+        var st = String(a.status || '未知').split('←')[0].trim() || '未知';
+        html += '<div class="pool-row"><div class="pool-name">' + esc(cleanName(a.name))
+          + '<small>' + esc(site.label || site.site || '') + (a.uid ? ' · uid ' + esc(a.uid) : '') + '</small></div>'
+          + '<div class="st"><span class="tag ' + cls + '"><span class="dot ' + cls + '"></span>' + esc(st) + '</span></div>'
+          + '<div class="pool-bar-cell"><div class="pool-note">额度 / 到期：接口未提供，<b>无数据</b>（不在此编造余额或进度）。</div></div>'
+          + '<div class="pool-amt"><span class="v num">—</span><small>额度无数据</small></div></div>';
+      });
+    });
+    box.innerHTML = html;
+    var parts = ['共 ' + total + ' 个账号'];
+    if (counts.ok) parts.push('可用 ' + counts.ok);
+    if (counts.warn) parts.push('受限/未知 ' + counts.warn);
+    if (counts.bad) parts.push('异常 ' + counts.bad);
+    if (counts.off) parts.push('已禁用 ' + counts.off);
+    setTxt('#poolSummary', parts.join(' / '));
+  }
+
   function refresh(){
     api('/api/all').then(function(d){
       if (!d || !d.ok) throw new Error('bad payload');
 
       var sys = d.system || {};
-      var cpu = Number(sys.cpu || 0);
+      var cpu = (sys.cpu == null ? null : Number(sys.cpu));
       var mem = sys.mem || {};
       var sw = sys.swap || {};
       var dk = sys.disk || {};
       var up = Number(sys.uptime || 0);
+      var cores = Number(sys.cores || 0);
+      var load = Array.isArray(sys.loadavg) ? sys.loadavg : [null, null, null];
 
-      /* CPU */
-      setHTML('#mCpu', cpu + '<small>%</small>');
-      var cls = cpu > 85 ? 'warn' : '';
-      var cpuBar = $('#cpuBar');
-      if (cpuBar) cpuBar.style.width = cpu + '%';
+      /* CPU：真实采样累积火花图 */
+      if (cpu != null && !isNaN(cpu)) {
+        setHTML('#mCpu', cpu + '<small>%</small>');
+        cpuHist.push(cpu);
+        if (cpuHist.length > 24) cpuHist.shift();
+        drawSpark();
+      } else setHTML('#mCpu', '—');
+      setPctTag('#cpuTag', cpu);
+      setBar('#cpuBar', cpu);
+      setTxt('#cpuSub', (cores ? cores + ' 核 · ' : '') + '后端 2 秒采样 · 火花图为本页打开后 ' + cpuHist.length + ' 个真实采样');
 
-      /* 内存：真实值 */
-      var memUsedG = gb(mem.used || 0), memTotG = gb(mem.total || 1);
-      var memPct = Math.round(memUsedG / memTotG * 100);
-      setHTML('#mMem', memUsedG.toFixed(2) + '<small> G / ' + memTotG.toFixed(1) + ' G</small>');
-      var mb = $('#memBar');
-      if (mb) { mb.style.width = memPct + '%'; mb.className = memPct > 85 ? 'warn' : ''; }
-      var memSub = $('#memSub');
-      if (memSub) memSub.innerHTML = '已用 <b class="num">' + memPct + '%</b>，仅剩约 <b class="num">'
-        + Math.round(gb(mem.avail || 0) * 1024) + ' MB</b>。';
+      /* 内存 */
+      var memUsedG = gb(mem.used || 0), memTotG = gb(mem.total || 0);
+      var memPct = mem.total ? Math.round((mem.used || 0) / mem.total * 100) : null;
+      setHTML('#mMem', mem.total ? memUsedG.toFixed(2) + '<small> G / ' + memTotG.toFixed(1) + ' G</small>' : '—');
+      setPctTag('#memTag', memPct);
+      setBar('#memBar', memPct);
+      var memCard = $('#memCard'); if (memCard) memCard.classList.toggle('warn-card', memPct != null && memPct >= 85);
+      setHTML('#memSub', mem.total
+        ? '已用 <b class="num">' + memPct + '%</b>，可用约 <b class="num">' + Math.round(gb(mem.avail || 0) * 1024) + ' MB</b>。'
+        : '无数据');
+
+      /* 健康警告条：仅内存 ≥85% 显示 */
+      var strip = $('#healthStrip');
+      if (strip) {
+        if (memPct != null && memPct >= 85) {
+          strip.hidden = false;
+          setHTML('#healthStripText', '<b>' + (memPct >= 95 ? '内存告急：' : '需要注意：') + '</b>服务器内存已用 <b class="num">'
+            + memPct + '%</b>，可用约 <b class="num">' + Math.round(gb(mem.avail || 0) * 1024)
+            + ' MB</b>。若再开新服务建议先清缓存或扩容。');
+        } else strip.hidden = true;
+      }
 
       /* 磁盘 */
-      var dkPct = Number(dk.pct || 0);
-      setHTML('#mDisk', gb(dk.used || 0).toFixed(1) + '<small> G / ' + gb(dk.total || 1).toFixed(0) + ' G</small>');
-      var db = $('#diskBar');
-      if (db) { db.style.width = dkPct + '%'; db.className = dkPct > 85 ? 'warn' : ''; }
-      var diskSub = $('#diskSub');
-      if (diskSub) diskSub.innerHTML = '已用 <b class="num">' + dkPct + '%</b>，仅剩 <b class="num">'
-        + gb(dk.avail || 0).toFixed(1) + ' G</b>。';
+      var dkPct = dk.total ? Number(dk.pct || 0) : null;
+      setHTML('#mDisk', dk.total ? gb(dk.used || 0).toFixed(1) + '<small> G / ' + gb(dk.total).toFixed(0) + ' G</small>' : '—');
+      setPctTag('#diskTag', dkPct);
+      setBar('#diskBar', dkPct);
+      var diskCard = $('#diskCard'); if (diskCard) diskCard.classList.toggle('warn-card', dkPct != null && dkPct >= 85);
+      setHTML('#diskSub', dk.total
+        ? '已用 <b class="num">' + dkPct + '%</b>，仅剩 <b class="num">' + gb(dk.avail || 0).toFixed(1) + ' G</b>。'
+        : '无数据');
 
-      /* Swap */
-      var swUsedM = Math.round((sw.used || 0) / 1048576), swTotM = Math.round((sw.total || 1) / 1048576);
-      var swPct = Math.round((sw.used || 0) / (sw.total || 1) * 100);
-      setHTML('#mSwap', swUsedM + '<small> MB / ' + swTotM + ' MB</small>');
-      var sb = $('#swapBar');
-      if (sb) sb.style.width = swPct + '%';
+      /* Swap：真实总量/已用 */
+      var swUsedM = Math.round((sw.used || 0) / 1048576), swTotM = Math.round((sw.total || 0) / 1048576);
+      var swPct = sw.total ? Math.round((sw.used || 0) / sw.total * 100) : null;
+      setHTML('#mSwap', sw.total ? swUsedM + '<small> MB / ' + swTotM + ' MB</small>' : '—');
+      setPctTag('#swapTag', swPct);
+      setBar('#swapBar', swPct);
+      setHTML('#swapSub', sw.total
+        ? '已用 <b class="num">' + swPct + '%</b>，剩余 <b class="num">' + (swTotM - swUsedM) + ' MB</b>。频繁换页会让回复变慢。'
+        : '无 Swap 或无数据');
 
-      /* 运行时长 */
-      setTxt('#mUptime', fmtDur(up));
-      setTxt('#statUptime', fmtDur(up));
+      /* 主机运行时长 / 上次重启 / 内核（与 Bot 运行时长区分） */
+      setTxt('#mUptime', up > 0 ? fmtDur(up) : '—');
+      setTxt('#hostUptime', up > 0 ? fmtDur(up) : '—');
+      var upTag = $('#uptimeTag');
+      if (upTag) { upTag.className = 'tag ' + (up > 0 ? 'ok' : 'off'); upTag.textContent = up > 0 ? '运行中' : '无数据'; }
+      setTxt('#uptimeSub', '上次重启 ' + fmtDateTime(sys.bootAt) + (sys.kernel ? ' · 内核 ' + sys.kernel : ' · 内核无数据'));
 
-      /* 系统负载：/api/system 没有 loadavg，用 CPU 折算显示 */
-      var load = (cpu / 100 * 2).toFixed(2);
-      setTxt('#mLoad', load);
-      var lb = $('#loadBar');
-      if (lb) lb.style.width = Math.min(100, cpu) + '%';
+      /* 系统负载：真实 loadavg 1/5/15 */
+      var load1 = load[0] == null ? null : Number(load[0]);
+      setTxt('#mLoad', load1 == null ? '—' : load1.toFixed(2));
+      var loadPct = (load1 != null && cores) ? load1 / cores * 100 : null;
+      setPctTag('#loadTag', loadPct);
+      setBar('#loadBar', loadPct);
+      setHTML('#loadSub', load1 == null ? '无数据'
+        : '5 分钟 <span class="num">' + Number(load[1]).toFixed(2) + '</span> · 15 分钟 <span class="num">'
+          + Number(load[2]).toFixed(2) + '</span>' + (cores ? '，核数 ' + cores : ''));
+
+      setTxt('#healthSub', (cores ? cores + ' 核' : '核数无数据')
+        + ' · 内存 ' + (mem.total ? memTotG.toFixed(1) + 'G' : '无数据')
+        + ' · 磁盘 ' + (dk.total ? gb(dk.total).toFixed(0) + 'G' : '无数据'));
 
       /* 服务状态 */
       renderServices(d.services || {});
 
-      /* 机器人信息 */
-      var bot = d.bot || {};
-      setTxt('#curModel', bot.provider || '—');
-      var bp = $('#botProvider');
-      if (bp) bp.textContent = bot.provider || '—';
-      setTxt('#botVersion', bot.version || '—');
-      if (bot.groups != null) setTxt('#botGroups', bot.groups + ' 个');
-      if (bot.plugins) setTxt('#botPlugins', bot.plugins);
-      if (bot.lastRestart) setTxt('#botRestart', bot.lastRestart);
-
-      /* 服务端口（卡片内由 renderServices 处理，这里只兜底）*/
+      /* Bot 身份：QQ uid/昵称 + persona + 真实登录态 */
       var sv = d.services || {};
+      var qq = sv.qq || null;
+      var loggedIn = !!(sv.snowluma && sv.snowluma.loggedIn && qq);
+      var bot = d.bot || {};
+      setTxt('#botName', (qq && qq.nick) || '大肥鱼');
+      var pill = $('#botPill');
+      if (pill) {
+        pill.className = 'status-pill' + (loggedIn ? '' : ' off');
+        pill.innerHTML = '<span class="dot ' + (loggedIn ? 'ok pulse' : 'bad') + '" aria-hidden="true"></span>'
+          + (loggedIn ? '在线' : 'QQ 未登录');
+      }
+      var presence = $('#presenceDot');
+      if (presence) presence.style.background = loggedIn ? 'var(--ok)' : 'var(--bad)';
+      setHTML('#botSub', 'QQ <b class="num">' + (qq && qq.uid ? esc(qq.uid) : '无数据') + '</b>'
+        + ' · 当前人设 <b>' + (bot.persona ? '「' + esc(bot.persona) + '」' : '无数据') + '</b>'
+        + ' · ' + (loggedIn ? '协议端已登录，消息通道正常' : '协议端未登录或登录信息不可得'));
 
-      /* 日志行数（从 pool 推断活跃群数没有，改用 wake 词数不直观，此处显示插件概览） */
+      /* Bot 卡四项真实统计 */
+      setTxt('#statUptime', bot.botUptimeSec != null ? fmtDur(bot.botUptimeSec) : '—');
+      if (bot.todayMessages != null) {
+        setHTML('#statMsg', Number(bot.todayMessages).toLocaleString('zh-CN') + ' <small>条</small>');
+      } else setTxt('#statMsg', '无数据');
+      setTxt('#statMsgLabel', bot.msgScope === 'restart' ? '今日消息（重启后）' : '今日消息');
+      setTxt('#msgScope', bot.todayMessages == null ? '无数据'
+        : 'AstrBot 日志收到消息 · 自 ' + fmtClock(bot.msgSince) + (bot.msgScope === 'restart' ? '（Bot 重启后）' : '（全天）'));
+      if (bot.todayCalls != null) {
+        setHTML('#statCalls', Number(bot.todayCalls).toLocaleString('zh-CN') + ' <small>次</small>');
+      } else setTxt('#statCalls', '无数据');
+      if (bot.todayAvgMs != null) {
+        setHTML('#statLatency', bot.todayAvgMs >= 1000
+          ? (bot.todayAvgMs / 1000).toFixed(1) + ' <small>秒</small>'
+          : bot.todayAvgMs + ' <small>毫秒</small>');
+      } else setTxt('#statLatency', bot.todayCalls === 0 ? '暂无调用' : '无数据');
+
+      /* Bot 元信息 */
+      setTxt('#curModel', bot.provider
+        ? bot.provider + (bot.model ? ' · ' + bot.model : '') + ' · 经中转站'
+        : '无数据');
+      setTxt('#botVersion', bot.version || '无数据');
+      setTxt('#botGroups', bot.groups != null
+        ? bot.groups + ' 个' + (bot.groupsTotal != null && bot.groupsTotal !== bot.groups ? ' / 共 ' + bot.groupsTotal : '')
+        : '无数据');
+      setTxt('#botPlugins', bot.plugins || '无数据');
+      setTxt('#botRestart', bot.lastRestart || '无数据');
+
+      /* 模型账号池 */
+      renderPool(d.pool);
 
       var dt = new Date(), pp = function(n){ return (n<10?'0':'')+n; };
       setTxt('#lastRefresh', pp(dt.getHours())+':'+pp(dt.getMinutes())+':'+pp(dt.getSeconds()));

@@ -13,7 +13,7 @@
  *   6. WorkBuddy 账号池 + 自动签到开关
  *   7. 对外只暴露一个模型名，AstrBot 填一次即可
  *
- * 监听 0.0.0.0:8790
+ * 监听 127.0.0.1:8790 + docker 网桥（172.17.0.1，AstrBot 容器经此连入），不绑公网
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -37,7 +37,7 @@ const WB_PROXY = 'http://127.0.0.1:8788';
 const DEFAULT_CFG = {
   version: 1,
   port: 8790,
-  host: '0.0.0.0',
+  host: '127.0.0.1',
   apiKey: process.env.RELAY_API_KEY || crypto.randomBytes(24).toString('hex'),
   /** 对外暴露的唯一模型名，AstrBot 里只填这一个 */
   exposeModel: 'dafeiyu',
@@ -372,6 +372,11 @@ function recordUsage(state, providerId, modelId, { prompt = 0, completion = 0, o
   saveState(state);
 }
 
+/** 结构化请求日志：只记上游/状态/耗时/降级原因，不记密钥与正文 */
+function reqLog(o) {
+  try { console.log('[relay-req] ' + JSON.stringify({ ts: new Date().toISOString(), ...o })); } catch {}
+}
+
 /** 主路径：按链顺序尝试 */
 async function dispatch(cfg, state, openaiBody, res) {
   // 看图请求单独指定模型：带图片的消息走视觉得那条，不走链。
@@ -395,6 +400,7 @@ async function dispatch(cfg, state, openaiBody, res) {
 
   const entries = chainEntries(cfg);
   if (!entries.length) {
+    reqLog({ result: 'no_chain', status: 503 });
     jsonRes(res, 503, { error: { message: '降级链为空，请先在面板里启用至少一条', type: 'relay_no_chain' } });
     return;
   }
@@ -412,7 +418,7 @@ async function dispatchTo(cfg, state, openaiBody, res, entries) {
 
     const key = `${entry.providerId}/${entry.modelId}`;
     const h = healthOf(state, key);
-    if (h.downUntil && h.downUntil > nowMs()) { errors.push(`${key}: 冷却中`); continue; }
+    if (h.downUntil && h.downUntil > nowMs()) { reqLog({ upstream: key, result: 'skip_cooldown' }); errors.push(`${key}: 冷却中`); continue; }
 
     const t0 = nowMs();
     let up;
@@ -421,6 +427,7 @@ async function dispatchTo(cfg, state, openaiBody, res, entries) {
     } catch (e) {
       setHealth(state, key, { ok: false, fails: (h.fails || 0) + 1, downUntil: nowMs() + cfg.failover.cooldownMs, lastError: e.message });
       recordUsage(state, entry.providerId, entry.modelId, { ok: false, ms: nowMs() - t0 });
+      reqLog({ upstream: key, result: 'error', ms: nowMs() - t0, error: String(e.message || e).slice(0, 120), fallback: true });
       errors.push(`${key}: ${e.message}`);
       continue;
     }
@@ -434,12 +441,14 @@ async function dispatchTo(cfg, state, openaiBody, res, entries) {
         lastError: `HTTP ${up.status} ${text.slice(0, 200)}`,
       });
       recordUsage(state, entry.providerId, entry.modelId, { ok: false, ms: nowMs() - t0 });
+      reqLog({ upstream: key, result: 'upstream_error', status: up.status, kind, ms: nowMs() - t0, fallback: true });
       errors.push(`${key}: HTTP ${up.status} ${text.slice(0, 120)}`);
       continue;
     }
 
     // 成功 —— 回写健康
     setHealth(state, key, { ok: true, fails: 0, downUntil: 0, lastError: '', lastOkAt: nowMs() });
+    reqLog({ upstream: key, result: 'ok', status: up.status, ms: nowMs() - t0, stream: !!openaiBody.stream, fallback: errors.length > 0 });
 
     // 非流式
     if (!openaiBody.stream) {
@@ -508,6 +517,7 @@ async function dispatchTo(cfg, state, openaiBody, res, entries) {
     return res.end();
   }
 
+  reqLog({ result: 'all_down', status: 503, tried: errors.length });
   jsonRes(res, 503, {
     error: {
       message: '所有上游都不可用',
@@ -850,10 +860,71 @@ async function sh(cmd, timeout = 20000) {
   catch (e) { return String(e.stdout || e.message || '').trim(); }
 }
 
+
+// ============================================================
+// 面板探活 / MiniMax 专区 / QQ(OneBot) 状态
+// ============================================================
+function chainStatusCounts(cfg, state) {
+  const now = nowMs();
+  const counts = { total: (cfg.chain || []).length, enabled: 0, healthy: 0, cooldown: 0, down: 0, disabled: 0 };
+  for (const e of cfg.chain || []) {
+    if (e.enabled === false) { counts.disabled++; continue; }
+    counts.enabled++;
+    const h = healthOf(state, `${e.providerId}/${e.modelId}`);
+    if ((h.downUntil || 0) > now) counts.cooldown++;
+    else if (h.ok === false && !h.downUntil) counts.down++;
+    else counts.healthy++;
+  }
+  return counts;
+}
+
+function minimaxProvider(cfg) {
+  return cfg.providers.find((x) => x.billingKind === 'minimax')
+    || cfg.providers.find((x) => x.id === 'minimax')
+    || null;
+}
+
+const ONEBOT_BASE = (process.env.ONEBOT_BASE || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+async function onebotCall(action, body) {
+  const token = process.env.ONEBOT_ACCESS_TOKEN || '';
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const r = await fetch(ONEBOT_BASE + '/' + action, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  const text = await r.text().catch(() => '');
+  let j = null;
+  try { j = JSON.parse(text); } catch {}
+  return { status: r.status, ok: r.ok && j && j.status === 'ok', json: j, text };
+}
+async function qqStatus() {
+  // 只读探活：群列表能读才算可用。当前 SnowLuma OneBot 需 access token，
+  // relay 未配置 ONEBOT_ACCESS_TOKEN 时如实返回未接入，绝不假装能发。
+  try {
+    const r = await onebotCall('get_group_list');
+    if (r.ok) {
+      const groups = Array.isArray(r.json.data) ? r.json.data : [];
+      return { available: true, groupCount: groups.length, reason: '' };
+    }
+    if (r.status === 401) {
+      return { available: false, groupCount: null,
+        reason: 'OneBot 接口存在（' + ONEBOT_BASE + '），但需要 access token，relay 未配置 ONEBOT_ACCESS_TOKEN，发送到群未接入' };
+    }
+    return { available: false, groupCount: null,
+      reason: 'OneBot 群列表读取失败（HTTP ' + r.status + '），发送到群未接入' };
+  } catch (e) {
+    return { available: false, groupCount: null,
+      reason: 'OneBot 接口不可达（' + ONEBOT_BASE + '）：' + String(e).slice(0, 120) };
+  }
+}
+
 // ============================================================
 // HTTP 路由
 // ============================================================
-const server = http.createServer(async (req, res) => {
+const handler = async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname.replace(/\/+$/, '') || '/';
   const method = req.method;
@@ -939,6 +1010,161 @@ const server = http.createServer(async (req, res) => {
           port: cfg.port,
         };
         return jsonRes(res, 200, out);
+      }
+
+
+      // ---- 面板探活（页眉状态）----
+      if (action === 'ping' && method === 'GET') {
+        const state = loadState();
+        return jsonRes(res, 200, {
+          ok: true, ts: nowMs(), uptimeSec: Math.floor(process.uptime()),
+          exposeModel: cfg.exposeModel, chain: chainStatusCounts(cfg, state),
+        });
+      }
+
+      // ---- MiniMax 专区状态：账号/余额/模型/能力，全部实时取数 ----
+      if (action === 'minimax/status' && method === 'GET') {
+        const prov = minimaxProvider(cfg);
+        let accounts = [];
+        try {
+          const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'minimax-accounts.json'), 'utf8'));
+          accounts = (data.accounts || []).map((a) => ({
+            id: a.id, label: a.label || a.id, enabled: a.enabled !== false,
+            hasAccessToken: !!a.accessToken, expiresAt: a.expiresAt || null,
+            lastCheckinAt: a.lastCheckinAt || null,
+            lastCheckinOk: a.lastCheckinOk === undefined ? null : !!a.lastCheckinOk,
+            lastCheckinMsg: a.lastCheckinMsg || '',
+            lastRefreshAt: a.lastRefreshAt || null,
+            lastRefreshMsg: a.lastRefreshMsg || '',
+          }));
+        } catch {}
+        let quota = null;
+        if (prov) {
+          try { quota = await queryQuota(prov); }
+          catch (e) { quota = { kind: 'minimax', ok: false, error: String(e).slice(0, 160) }; }
+        }
+        const models = prov ? (prov.models || []).filter((m) => m.enabled !== false).map((m) => m.id) : [];
+        const chatReady = !!(prov && prov.enabled !== false && prov.key && models.length);
+        return jsonRes(res, 200, {
+          ok: true, ts: nowMs(),
+          provider: prov ? { id: prov.id, label: prov.label || prov.id, base: prov.base, enabled: prov.enabled !== false } : null,
+          accounts, quota, models,
+          capabilities: {
+            chat: chatReady,
+            chatReason: chatReady ? '' : '未配置可用的 MiniMax 供应商/密钥/启用模型',
+            image: false,
+            video: false,
+            mediaReason: '当前仅配置 MiniMax Code OAuth 凭证（聊天与签到积分），未配置 MiniMax 开放平台 API Key，生图/生视频未开通',
+          },
+          qq: await qqStatus(),
+        });
+      }
+
+      // ---- MiniMax 专区聊天：服务端持密钥直连 MiniMax 上游 ----
+      if (action === 'minimax/chat' && method === 'POST') {
+        const prov = minimaxProvider(cfg);
+        if (!prov || prov.enabled === false || !prov.key) {
+          return jsonRes(res, 503, { ok: false, error: '未配置可用的 MiniMax 供应商或密钥' });
+        }
+        const b = await readJson(req);
+        const enabledModels = (prov.models || []).filter((m) => m.enabled !== false).map((m) => m.id);
+        const modelId = String(b.model || enabledModels[0] || '');
+        if (!enabledModels.includes(modelId)) {
+          return jsonRes(res, 400, { ok: false, error: '模型不在 MiniMax 已启用列表：' + modelId });
+        }
+        const rawMsgs = Array.isArray(b.messages) ? b.messages.slice(-20) : [];
+        const messages = [];
+        for (const m of rawMsgs) {
+          const role = ['system', 'user', 'assistant'].includes(m && m.role) ? m.role : 'user';
+          if (typeof (m && m.content) === 'string') {
+            if (m.content.length > 20000) return jsonRes(res, 400, { ok: false, error: '单条消息过长' });
+            if (m.content.trim()) messages.push({ role, content: m.content });
+          } else if (Array.isArray(m && m.content)) {
+            const parts = [];
+            for (const part of m.content) {
+              if (part && part.type === 'text' && typeof part.text === 'string') {
+                parts.push({ type: 'text', text: part.text.slice(0, 20000) });
+              } else if (part && part.type === 'image_url' && part.image_url
+                  && /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(String(part.image_url.url || ''))) {
+                if (String(part.image_url.url).length > 12 * 1024 * 1024) {
+                  return jsonRes(res, 400, { ok: false, error: '图片过大（上限约 9MB）' });
+                }
+                parts.push({ type: 'image_url', image_url: { url: String(part.image_url.url) } });
+              }
+            }
+            if (parts.length) messages.push({ role, content: parts });
+          }
+        }
+        if (!messages.length) return jsonRes(res, 400, { ok: false, error: 'messages 为空' });
+        const maxTokens = Math.min(4096, Math.max(16, Number(b.maxTokens) || 2048));
+        const t0 = nowMs();
+        let up;
+        try {
+          up = await callUpstream(prov, modelId,
+            { model: modelId, messages, stream: false, max_tokens: maxTokens }, 120000);
+        } catch (e) {
+          reqLog({ source: 'minimax-panel', upstream: prov.id + '/' + modelId, result: 'error', ms: nowMs() - t0, error: String(e.message || e).slice(0, 120) });
+          return jsonRes(res, 502, { ok: false, error: 'MiniMax 上游请求失败：' + String(e.message || e).slice(0, 200) });
+        }
+        const text = await up.text().catch(() => '');
+        if (!up.ok) {
+          recordUsage(loadState(), prov.id, modelId, { ok: false, ms: nowMs() - t0 });
+          reqLog({ source: 'minimax-panel', upstream: prov.id + '/' + modelId, result: 'upstream_error', status: up.status, ms: nowMs() - t0 });
+          return jsonRes(res, 502, { ok: false, error: 'MiniMax 上游 HTTP ' + up.status + '：' + text.slice(0, 240) });
+        }
+        let j;
+        try { j = JSON.parse(text); } catch { return jsonRes(res, 502, { ok: false, error: 'MiniMax 上游返回非 JSON' }); }
+        let reply = '', thinking = '', usage = { prompt: 0, completion: 0 };
+        if (prov.api === 'anthropic') {
+          for (const c of j.content || []) {
+            if (c.type === 'text') reply += c.text || '';
+            else if (c.type === 'thinking') thinking += c.thinking || '';
+          }
+          usage = { prompt: j.usage?.input_tokens || 0, completion: j.usage?.output_tokens || 0 };
+        } else {
+          const msg = j.choices?.[0]?.message || {};
+          reply = typeof msg.content === 'string' ? msg.content
+            : (Array.isArray(msg.content) ? msg.content.map((c) => c.text || '').join('') : '');
+          thinking = msg.reasoning_content || '';
+          usage = { prompt: j.usage?.prompt_tokens || 0, completion: j.usage?.completion_tokens || 0 };
+        }
+        const state = loadState();
+        recordUsage(state, prov.id, modelId, { prompt: usage.prompt, completion: usage.completion, ms: nowMs() - t0 });
+        setHealth(state, prov.id + '/' + modelId, { ok: true, fails: 0, downUntil: 0, lastError: '', lastOkAt: nowMs() });
+        reqLog({ source: 'minimax-panel', upstream: prov.id + '/' + modelId, result: 'ok', status: up.status, ms: nowMs() - t0 });
+        return jsonRes(res, 200, {
+          ok: true, providerId: prov.id, model: modelId, reply, thinking,
+          usage, ms: nowMs() - t0,
+        });
+      }
+
+      // ---- MiniMax 生图/生视频：未开通，明确拒绝，绝不生成占位结果 ----
+      if ((action === 'minimax/image' || action === 'minimax/video') && method === 'POST') {
+        return jsonRes(res, 501, { ok: false,
+          error: '未开通：当前仅配置 MiniMax Code OAuth 凭证（聊天与签到积分），未配置 MiniMax 开放平台 API Key' });
+      }
+
+      // ---- QQ 群（OneBot）：群列表只读 + 文本发送，均需可用凭证 ----
+      if (action === 'qq/groups' && method === 'GET') {
+        const st = await qqStatus();
+        if (!st.available) return jsonRes(res, 200, { ok: false, available: false, reason: st.reason, groups: [] });
+        const r = await onebotCall('get_group_list');
+        const groups = (Array.isArray(r.json?.data) ? r.json.data : []).map((g) => ({
+          groupId: g.group_id, groupName: g.group_name || String(g.group_id),
+          memberCount: g.member_count ?? null,
+        }));
+        return jsonRes(res, 200, { ok: true, available: true, groups });
+      }
+      if (action === 'qq/send-group' && method === 'POST') {
+        const st = await qqStatus();
+        if (!st.available) return jsonRes(res, 501, { ok: false, error: st.reason });
+        const b = await readJson(req);
+        const groupId = Number(b.groupId);
+        const message = String(b.message || '').slice(0, 2000);
+        if (!groupId || !message.trim()) return jsonRes(res, 400, { ok: false, error: 'groupId 和 message 必填' });
+        const r = await onebotCall('send_group_msg', { group_id: groupId, message });
+        if (!r.ok) return jsonRes(res, 502, { ok: false, error: 'OneBot 发送失败 HTTP ' + r.status + ' ' + r.text.slice(0, 200) });
+        return jsonRes(res, 200, { ok: true, messageId: r.json?.data?.message_id ?? null });
       }
 
       // ---- 供应商 ----
@@ -1613,17 +1839,9 @@ const server = http.createServer(async (req, res) => {
     const ext = path.extname(full);
     const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
       '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
-    // 管理接口需要密钥。页面本身由中转站提供，把手上的 apiKey 注入进去，
-    // 这样点开就能用，不用手填（和 WorkBuddy 控制台的做法一致）。
-    if (ext === '.html') {
-      const cfgNow = loadCfg();
-      const html = buf.toString('utf8').replace(
-        '<head>',
-        `<head>\n<script>window.__RELAY_KEY__=${JSON.stringify(cfgNow.apiKey || '')};</script>`
-      );
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(html);
-    }
+    // 安全：绝不把 apiKey 注入页面。管理 API 的鉴权由 dashboard 反代在
+    // 服务端注入 X-Relay-Admin 头完成；直连本端口只能拿到静态页，
+    // /api/* 无密钥一律 401。
     res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     return res.end(buf);
   } catch {
@@ -1637,7 +1855,7 @@ const server = http.createServer(async (req, res) => {
       return res.end('relay UI 未部署');
     }
   }
-});
+};
 
 // ============================================================
 // 启动
@@ -1645,10 +1863,16 @@ const server = http.createServer(async (req, res) => {
 const cfg0 = loadCfg();
 if (!fs.existsSync(CFG_PATH)) saveCfg(cfg0);
 
-server.listen(cfg0.port, cfg0.host, () => {
-  console.log(`[relay] listening on ${cfg0.host}:${cfg0.port}`);
-  console.log(`[relay] exposeModel=${cfg0.exposeModel} chain=${chainEntries(cfg0).length}`);
-});
+// 只绑本机 + docker 网桥：dashboard/cloudflared 在本机连 127.0.0.1，
+// AstrBot 容器经 dockerHost 连入。公网 IP 不监听，直连 IP:8790 不通。
+const listenAddrs = [...new Set([cfg0.host || '127.0.0.1', '127.0.0.1', cfg0.dockerHost || '172.17.0.1'])]
+  .filter((a) => a && a !== '0.0.0.0');
+for (const addr of listenAddrs) {
+  http.createServer(handler).listen(cfg0.port, addr, () => {
+    console.log(`[relay] listening on ${addr}:${cfg0.port}`);
+  });
+}
+console.log(`[relay] exposeModel=${cfg0.exposeModel} chain=${chainEntries(cfg0).length}`);
 
 process.on('uncaughtException', (e) => console.error('[relay] uncaught', e));
 process.on('unhandledRejection', (e) => console.error('[relay] unhandled', e));

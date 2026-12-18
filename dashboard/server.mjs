@@ -11,6 +11,7 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import net from 'node:net';
 
 const execAsync = promisify(exec);
 const PORT = 8080;
@@ -70,7 +71,10 @@ async function getServices() {
     sh('systemctl --user is-active workbuddy-proxy'),
     sh('systemctl --user is-active relay'),
     token
-      ? sh(`curl -sS -m 3 -H "Authorization: Bearer ${token}" http://127.0.0.1:3000/get_login_info`)
+      ? fetch('http://127.0.0.1:3000/get_login_info', {
+          headers: { Authorization: 'Bearer ' + token },
+          signal: AbortSignal.timeout(3000),
+        }).then((r) => r.text()).catch(() => '')
       : Promise.resolve(''),
     sh(`curl -sS -m 3 -o /dev/null -w "%{http_code}" http://127.0.0.1:${SL_WEBUI}/`),
   ]);
@@ -121,28 +125,50 @@ async function getServices() {
 }
 
 // ============ 系统指标 ============
+// CPU 用 /proc/stat 采样差值（top -bn1 首帧是开机至今均值/瞬时尖峰，不可信）。
+let _cpuPrev = null;
+let _cpuPct = null;
+function readCpuTimes() {
+  try {
+    const line = fs.readFileSync('/proc/stat', 'utf8').split('\n')[0];
+    const n = line.trim().split(/\s+/).slice(1).map(Number);
+    if (n.length < 5 || n.some(isNaN)) return null;
+    return { total: n.reduce((a, b) => a + b, 0), idle: n[3] + (n[4] || 0) };
+  } catch { return null; }
+}
+// 后台每 2 秒采样一次，避免请求本身的重活（docker/node 子进程）
+// 把瞬时 CPU 尖峰算进展示值，也避免并发请求互相污染采样间隔。
+function sampleCpu() {
+  const cur = readCpuTimes();
+  if (!cur) return;
+  if (_cpuPrev) {
+    const dt = cur.total - _cpuPrev.total;
+    const di = cur.idle - _cpuPrev.idle;
+    if (dt > 0) _cpuPct = Math.max(0, Math.min(100, Math.round(100 * (1 - di / dt))));
+  }
+  _cpuPrev = cur;
+}
+sampleCpu();
+setInterval(sampleCpu, 2000).unref();
+
 async function getSystem() {
-  const [memRaw, cpuRaw, diskRaw, upRaw, swapRaw] = await Promise.all([
+  const [memRaw, cpu, diskRaw] = await Promise.all([
     sh('free -b'),
-    sh(`top -bn1 | grep -E '^%Cpu' | head -1`),
+    Promise.resolve(_cpuPct),
     sh('df -B1 / | tail -1'),
-    sh('cat /proc/uptime'),
-    sh('free -b | grep -i swap'),
   ]);
 
-  // 内存
+  // 内存 + swap（同一次 free 输出）
   let mem = { total: 0, used: 0, free: 0, avail: 0 };
+  let swap = { total: 0, used: 0, free: 0 };
   for (const line of memRaw.split('\n')) {
+    const p = line.split(/\s+/).filter(Boolean);
     if (line.startsWith('Mem:')) {
-      const p = line.split(/\s+/).filter(Boolean);
       mem = { total: +p[1], used: +p[2], free: +p[3], avail: +p[6] };
+    } else if (line.startsWith('Swap:')) {
+      swap = { total: +p[1], used: +p[2], free: +p[3] };
     }
   }
-
-  // CPU
-  let cpu = 0;
-  const m = cpuRaw.match(/([\d.]+)\s*id/);
-  if (m) cpu = Math.round(100 - parseFloat(m[1]));
 
   // 磁盘
   let disk = { total: 0, used: 0, avail: 0, pct: 0 };
@@ -151,47 +177,99 @@ async function getSystem() {
     disk = { total: +dp[1], used: +dp[2], avail: +dp[3], pct: parseInt(dp[4]) || 0 };
   }
 
-  // 运行时长
-  let uptime = 0;
-  const um = upRaw.split(' ')[0];
-  if (um) uptime = parseFloat(um);
+  // 主机运行时长 / 上次重启（bootAt）/ loadavg / 内核 / 核数：直读 /proc
+  let uptime = 0, loadavg = [null, null, null], kernel = '', cores = 0;
+  try { uptime = parseFloat(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0]) || 0; } catch {}
+  try {
+    const la = fs.readFileSync('/proc/loadavg', 'utf8').trim().split(/\s+/);
+    loadavg = [parseFloat(la[0]), parseFloat(la[1]), parseFloat(la[2])];
+  } catch {}
+  try { kernel = fs.readFileSync('/proc/sys/kernel/osrelease', 'utf8').trim(); } catch {}
+  try {
+    cores = (fs.readFileSync('/proc/cpuinfo', 'utf8').match(/^processor\s*:/gm) || []).length;
+  } catch {}
+  const bootAt = uptime > 0 ? Date.now() - uptime * 1000 : null;
 
-  // swap
-  let swap = { total: 0, used: 0 };
-  for (const line of swapRaw.split('\n')) {
-    if (line.startsWith('Swap:')) {
-      const p = line.split(/\s+/).filter(Boolean);
-      swap = { total: +p[1], used: +p[2] };
-    }
-  }
-
-  return { mem, cpu, disk, uptime, swap };
+  return { mem, cpu, disk, uptime, bootAt, swap, loadavg, kernel, cores };
 }
 
 // ============ Bot 信息 ============
 // 追加到 server.mjs 的额外 bot 信息函数
 // 追加到 server.mjs 的额外 bot 信息函数
 // 追加：补齐 relay 的运行时长
+// 中转站运行时长 + 今日调用聚合。密钥只在后端进程内使用（fetch 头），
+// 不进命令行参数、不下发前端；返回的只有聚合数字。
 async function relayExtra() {
   try {
-    const cfgRaw = await sh("cat /root/relay/relay.json 2>/dev/null", 8000);
     let key = '';
-    try { key = JSON.parse(cfgRaw).apiKey || ''; } catch (e) {}
+    try { key = JSON.parse(fs.readFileSync('/root/relay/relay.json', 'utf8').replace(/^\uFEFF/, '')).apiKey || ''; } catch {}
     if (!key) return {};
-    const raw = await sh("curl -s -m 5 -H 'X-Relay-Admin: " + key + "' http://127.0.0.1:8790/api/state", 12000);
-    const j = JSON.parse(raw);
+    const r = await fetch(`http://127.0.0.1:${RELAY_PORT}/api/state`, {
+      headers: { 'X-Relay-Admin': key },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return {};
+    const j = await r.json();
     const rt = j.runtime || {};
-    return {
+    const out = {
       relayUptime: Number(rt.uptimeSec || 0),
       relayMem: Number(rt.memMB || 0),
     };
+    // 今日（服务器本地日期）调用数 + 平均响应：usage.days[date]，
+    // ms 为各模型总耗时之和（含失败尝试，与 calls 口径一致）。
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const dayKey = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const days = (j.usage && j.usage.days) || null;
+    if (days) {
+      const day = days[dayKey] || { calls: 0, errors: 0, models: {} };
+      let ms = 0;
+      for (const m of Object.values(day.models || {})) ms += Number(m && m.ms || 0);
+      const calls = Number(day.calls || 0);
+      out.usageDate = dayKey;
+      out.todayCalls = calls;
+      out.todayErrors = Number(day.errors || 0);
+      out.todayMs = ms;
+      out.todayAvgMs = calls > 0 ? Math.round(ms / calls) : null;
+    }
+    return out;
   } catch (e) {
     return {};
   }
 }
 
+// Bot 附加信息。重活（docker logs/cp/exec）缓存 120 秒，避免 5 秒轮询把小机器打满；
+// Bot 运行时长每次按 StartedAt 现算。今日消息数单独缓存 20 秒。
+let _extraCache = { at: 0, val: null };
+let _msgCache = { at: 0, val: null };
+
+async function todayMessages(botStartedAt) {
+  if (_msgCache.val && Date.now() - _msgCache.at < 20000) return _msgCache.val;
+  // 口径：AstrBot 日志 core.event_bus 行 = 收到的一条消息。
+  // 容器若今日重启过，重启前日志已随旧容器消失，只能计重启后并标注口径。
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const sinceMs = Math.max(midnight.getTime(), botStartedAt || 0);
+  const sinceIso = new Date(sinceMs).toISOString();
+  const raw = await sh(
+    `docker logs astrbot --since ${sinceIso} 2>&1 | grep -cE '\\[core\\.event_bus:[0-9]+\\]:' || true`,
+    15000);
+  const n = parseInt(String(raw).trim(), 10);
+  const val = {
+    todayMessages: isNaN(n) ? null : n,
+    msgScope: (botStartedAt && botStartedAt > midnight.getTime()) ? 'restart' : 'today',
+    msgSince: sinceMs,
+  };
+  _msgCache = { at: Date.now(), val };
+  return val;
+}
+
 async function extraBotInfo() {
-  const out = { version: '', groups: null, plugins: '', lastRestart: '' };
+  if (_extraCache.val && Date.now() - _extraCache.at < 120000) {
+    const v = { ..._extraCache.val };
+    if (v.botStartedAt) v.botUptimeSec = Math.max(0, Math.floor((Date.now() - v.botStartedAt) / 1000));
+    return { ...v, ...(await todayMessages(v.botStartedAt)) };
+  }
+  const out = { version: '', groups: null, plugins: '', lastRestart: '', botStartedAt: null, botUptimeSec: null };
 
   try {
     const raw = await sh("docker logs astrbot 2>&1 | grep -oE 'AstrBot v[0-9.]+' | tail -1", 8000);
@@ -200,9 +278,9 @@ async function extraBotInfo() {
   } catch (e) {}
 
   try {
-    const raw = await sh("ls -1 /root/bot/astrbot/data/plugins 2>/dev/null | grep -v '^[.]' | wc -l", 8000);
-    const n = parseInt(String(raw).trim(), 10);
-    if (!isNaN(n)) out.plugins = n + ' 启用';
+    const names = fs.readdirSync('/root/bot/astrbot/data/plugins')
+      .filter((n) => !n.startsWith('.'));
+    out.plugins = names.length + ' 启用';
   } catch (e) {}
 
   /* 群数：执行 scripts/count-groups.py（随仓库分发，无隐藏依赖） */
@@ -219,36 +297,51 @@ async function extraBotInfo() {
     const raw = await sh("docker inspect -f '{{.State.StartedAt}}' astrbot", 8000);
     const d = new Date(String(raw).trim());
     if (!isNaN(d.getTime())) {
+      out.botStartedAt = d.getTime();
+      out.botUptimeSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
       out.lastRestart = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 '
         + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     }
   } catch (e) {}
 
-  return out;
+  _extraCache = { at: Date.now(), val: out };
+  return { ...out, ...(await todayMessages(out.botStartedAt)) };
 }
 
 async function getBotInfo() {
-  const raw = await sh(`docker exec astrbot python3 -c "
-import json
-d=json.load(open('/AstrBot/data/cmd_config.json', encoding='utf-8-sig'))
-ar=d.get('agent_runner',{}).get('config',{})
-print(json.dumps({
-  'persona': ar.get('persona',{}).get('persona_id'),
-  'provider': ar.get('model',{}).get('provider_id'),
-  'fallback': ar.get('model',{}).get('fallback_provider_ids'),
-  'wake': d.get('wake_prefix'),
-  'admins': d.get('admins_id'),
-}, ensure_ascii=False))
-"`, 15000);
-
-  let info = {};
-  try { info = JSON.parse(raw); } catch {}
-  return info;
+  // 直读宿主机挂载的 cmd_config.json（只取人设/模型字段，不回传任何密钥或管理员名单）。
+  // 新版结构 agent.config.*，兼容旧 agent_runner.config.*。
+  try {
+    const d = JSON.parse(fs.readFileSync('/root/bot/astrbot/data/cmd_config.json', 'utf8').replace(/^\uFEFF/, ''));
+    const ar = (d.agent && d.agent.config) || (d.agent_runner && d.agent_runner.config) || {};
+    const providerId = (ar.model && ar.model.provider_id) || null;
+    let model = null;
+    if (providerId && Array.isArray(d.provider)) {
+      const hit = d.provider.find((x) => x && x.id === providerId);
+      if (hit) model = hit.model || null;
+    }
+    return {
+      persona: (ar.persona && ar.persona.persona_id) || null,
+      provider: providerId,
+      model,
+      fallback: (ar.model && ar.model.fallback_provider_ids) || [],
+      wake: d.wake_prefix || [],
+    };
+  } catch { return {}; }
 }
 
 // ============ 日志 ============
 async function getLogs(container = 'astrbot', lines = 120) {
-  const raw = await sh(`docker logs --tail ${lines} ${container} 2>&1`, 12000);
+  const n = Math.max(1, Math.min(500, parseInt(lines) || 120));
+  let raw = '';
+  if (container === 'astrbot' || container === 'snowluma') {
+    raw = await sh(`docker logs --tail ${n} ${container} 2>&1`, 12000);
+  } else if (container === 'relay') {
+    // 中转站是 systemd 服务不是容器，只读 tail 其日志文件
+    raw = await sh(`tail -n ${n} /root/relay/relay.log 2>/dev/null`, 8000);
+  } else {
+    return [];
+  }
   return raw
     .split('\n')
     .filter((l) => l.trim())
@@ -267,7 +360,12 @@ async function getLogs(container = 'astrbot', lines = 120) {
 }
 
 // ============ 账号池 ============
+// 真实 WorkBuddy 账号池（login.mjs --list）。缓存 60 秒；
+// 状态只保留结论词（如 可用/已禁用），箭头后的上游报错细节不下发。
+// 接口不提供额度/到期，前端据此标注无数据，不编造。
+let _poolCache = { at: 0, val: null };
 async function getPool() {
+  if (_poolCache.val && Date.now() - _poolCache.at < 60000) return _poolCache.val;
   const raw = await sh('cd /root/bot/workbuddy-openai-proxy && node login.mjs --list 2>&1', 20000);
   const sites = [];
   let cur = null;
@@ -280,9 +378,11 @@ async function getPool() {
     }
     const am = line.match(/^\s+·\s+(\S+)\s+uid=(\S+)\s+(.+)$/);
     if (am && cur) {
-      cur.accounts.push({ name: am[1], uid: am[2], status: am[3].trim() });
+      const status = am[3].split('←')[0].trim();
+      cur.accounts.push({ name: am[1], uid: am[2], status });
     }
   }
+  if (sites.length) _poolCache = { at: Date.now(), val: sites };
   return sites;
 }
 
@@ -363,13 +463,20 @@ const server = http.createServer(async (req, res) => {
     return res.end(loginPage('用户名或密码错误'));
   }
 
-  // ===== 免登录跳转（这两条不带任何敏感信息，纯粹是便捷入口）=====
+  // 鉴权前置（2026-12-13 batch2）：除 POST /login 外全部需 dfy_session，
+  // 含 /go/vnc、/proxy、/ab 反代，避免未登录拿到 VNC 密码或直达 AstrBot 面板。
+  if (!checkSession(req)) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(loginPage(''));
+  }
+
+  // ===== 登录后跳转（便捷入口，鉴权已前置）=====
   // noVNC 的 webutil.getConfigVar 会读 URL 参数，password= 能免手输。
   if (p === '/go/vnc') {
-    const q = `host=${encodeURIComponent(SL_PUBLIC_HOST)}&port=${SL_VNC}`
+    const q = `path=vnc/websockify`  // batch2: 6081 loopback-only, via /vnc/ proxy
             + `&password=${encodeURIComponent(process.env.VNC_PASS || '')}&autoconnect=1&resize=scale&reconnect=1`;
     res.writeHead(302, {
-      'Location': `http://${SL_PUBLIC_HOST}:${SL_VNC}/vnc.html?${q}`,
+      'Location': `/vnc/vnc.html?${q}`,
       'Cache-Control': 'no-store',
     });
     return res.end();
@@ -427,12 +534,6 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('AstrBot 反代失败: ' + String(e).slice(0, 100));
     }
-  }
-
-  // 鉴权
-  if (!checkSession(req)) {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(loginPage(''));
   }
 
   // ---- API ----
@@ -643,7 +744,7 @@ const server = http.createServer(async (req, res) => {
       // 注意：SnowLuma 前端读 ?token= 后是当作 password 调 /api/login 的，
       // 所以这里必须放密码，不能放会话令牌。
       res.writeHead(302, {
-        'Location': `http://${SL_PUBLIC_HOST}:${SL_WEBUI}/?token=${encodeURIComponent(SL_PASSWORD)}`,
+        'Location': `/snowluma/?token=${encodeURIComponent(SL_PASSWORD)}`,
         'Cache-Control': 'no-store',
       });
       return res.end();
@@ -659,8 +760,9 @@ const server = http.createServer(async (req, res) => {
       const [svc, sys, botRaw, pool, extra, rExtra] = await Promise.all([
         getServices(), getSystem(), getBotInfo(), getPool(), extraBotInfo(), relayExtra(),
       ]);
-      const bot = { ...botRaw, ...extra };
-      Object.assign(svc.relay || {}, rExtra);
+      const { relayUptime, relayMem, ...usage } = rExtra || {};
+      const bot = { ...botRaw, ...extra, ...usage };
+      Object.assign(svc.relay || {}, { relayUptime, relayMem });
       return json(res, 200, { ok: true, services: svc, system: sys, bot, pool, ts: Date.now() });
     } catch (e) {
       return json(res, 500, { ok: false, error: String(e) });
@@ -718,6 +820,28 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('404 Not Found');
+});
+
+
+// WebSocket upgrade proxy (2026-12-13 batch2): noVNC/SnowLuma/AstrBot WS via
+// dashboard same-origin; container ports become loopback-only. Unauth: drop.
+server.on('upgrade', (req, socket, head) => {
+  const routes = [['/vnc/', SL_VNC], ['/snowluma/', SL_WEBUI], ['/ab/', AB_PORT]];
+  const hit = routes.find(([pre]) => req.url.startsWith(pre));
+  if (!hit || !checkSession(req)) { socket.destroy(); return; }
+  const [pre, port] = hit;
+  const upstreamPath = '/' + req.url.slice(pre.length);
+  const up = net.connect(port, '127.0.0.1', () => {
+    const headers = { ...req.headers, host: '127.0.0.1:' + port };
+    let raw = req.method + ' ' + upstreamPath + ' HTTP/' + req.httpVersion + '\r\n';
+    for (const [k, v] of Object.entries(headers)) raw += k + ': ' + v + '\r\n';
+    raw += '\r\n';
+    up.write(raw);
+    if (head && head.length) up.write(head);
+    up.pipe(socket); socket.pipe(up);
+  });
+  up.on('error', () => socket.destroy());
+  socket.on('error', () => up.destroy());
 });
 
 server.listen(PORT, HOST, () => {

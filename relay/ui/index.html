@@ -9,7 +9,7 @@
       /* 首屏定主题，避免闪白：三态 system / light / dark，默认跟随系统 */
       (function () {
         try {
-          var mode = localStorage.getItem('dfy_theme') || 'system';
+          var mode = (localStorage.getItem('dfy-theme-pref') || localStorage.getItem('dafeiyu-theme') || localStorage.getItem('dfy_theme')) || 'system';
           var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.dataset.theme = dark ? 'dark' : 'light';
           document.documentElement.dataset.themeMode = mode;
@@ -439,12 +439,12 @@
 
     <div class="wrap">
       <header class="topbar">
-        <a class="back-link" href="console.html">← 返回控制台</a>
+        <a class="back-link" href="/">← 返回控制台</a>
         <div class="title-block">
           <h1>大肥鱼中转站</h1>
           <p>模型网关管理 · 对外只暴露一个模型名，内部自动降级切换供应商</p>
         </div>
-        <span class="gw-status"><span class="pulse-dot"></span>网关运行中</span>
+        <span class="gw-status" id="gwStatus"><span class="pulse-dot" id="gwDot" style="background:var(--amber)"></span><span id="gwStatusText">网关探活中…</span></span>
         <div class="theme-switch" role="group" aria-label="主题切换">
           <button type="button" data-theme-mode="system" aria-pressed="true">跟随系统</button>
           <button type="button" data-theme-mode="light" aria-pressed="false">亮色</button>
@@ -467,18 +467,18 @@
         <div class="grid c3">
           <div class="card tilt">
             <div class="stat-label">📞 今日调用次数</div>
-            <div class="stat-num" data-count="12847">0</div>
-            <div class="stat-delta">较昨日 <b class="up">↑ 8.2%</b> · 峰值出现在 14:00–15:00</div>
+            <div class="stat-num" id="statCalls">—</div>
+            <div class="stat-delta" id="statCallsDelta">加载中…</div>
           </div>
           <div class="card tilt">
             <div class="stat-label">🪙 今日 Token 消耗</div>
-            <div class="stat-num"><span data-count="38.6" data-dec="1">0</span>M</div>
-            <div class="stat-delta">输入 29.1M · 输出 9.5M · 平均每次约 3,004 tokens</div>
+            <div class="stat-num" id="statTokens">—</div>
+            <div class="stat-delta" id="statTokensDelta">加载中…</div>
           </div>
           <div class="card tilt">
             <div class="stat-label">⚠️ 今日失败次数</div>
-            <div class="stat-num" data-count="96">0</div>
-            <div class="stat-delta">失败率 <b class="down-bad">0.75%</b> · 上游共失败 212 次，其中 116 次降级后最终成功</div>
+            <div class="stat-num" id="statErrors">—</div>
+            <div class="stat-delta" id="statErrorsDelta">加载中…</div>
           </div>
         </div>
 
@@ -486,58 +486,14 @@
           <div class="flex-between">
             <div>
               <h2>最近一周趋势</h2>
-              <p class="sub" style="margin-bottom:0">柱形为调用量（左轴），红点为上游失败尝试次数（独立刻度，点旁已标注当日数值）—— 失败异常高的日子会被标红</p>
+              <p class="sub" style="margin-bottom:0">柱形为上游调用尝试次数（左轴），红点为上游失败尝试次数（独立刻度，点旁已标注当日数值）· 数据来自 relay 按天统计，实时更新</p>
             </div>
-            <span class="badge b-down">周三出过问题</span>
+            <span class="badge" id="trendBadge">加载中…</span>
           </div>
           <div class="chart-wrap" style="margin-top:14px">
-            <svg viewBox="0 0 720 250" role="img" aria-label="最近一周调用与失败趋势图">
-              <!-- 网格线 -->
-              <g stroke="var(--line)" stroke-width="1">
-                <line x1="46" y1="30" x2="700" y2="30"/><line x1="46" y1="80" x2="700" y2="80"/>
-                <line x1="46" y1="130" x2="700" y2="130"/><line x1="46" y1="180" x2="700" y2="180"/>
-              </g>
-              <g fill="var(--ink-3)" font-size="11">
-                <text x="8" y="34">14k</text><text x="8" y="84">10k</text><text x="8" y="134">7k</text><text x="8" y="184">3.5k</text>
-              </g>
-              <!-- 柱：周四 周五 周六 周日 周一 周二 周三 -->
-              <g>
-                <rect x="70" y="78" width="46" height="122" rx="7" fill="var(--accent)" opacity=".85"/>
-                <rect x="162" y="66" width="46" height="134" rx="7" fill="var(--accent)" opacity=".85"/>
-                <rect x="254" y="104" width="46" height="96" rx="7" fill="var(--accent)" opacity=".55"/>
-                <rect x="346" y="112" width="46" height="88" rx="7" fill="var(--accent)" opacity=".55"/>
-                <rect x="438" y="58" width="46" height="142" rx="7" fill="var(--accent)" opacity=".85"/>
-                <rect x="530" y="52" width="46" height="148" rx="7" fill="var(--accent)" opacity=".85"/>
-                <rect x="622" y="47" width="46" height="153" rx="7" fill="var(--red)" opacity=".9"/>
-              </g>
-              <!-- 失败折线：独立刻度（0–212 次），绘制在底部带区，不与左轴调用量共用刻度 -->
-              <polyline points="93,188 185,186 277,190 369,191 461,185 553,186 645,150" fill="none" stroke="var(--red)" stroke-width="2.4" stroke-linejoin="round"/>
-              <g fill="var(--red)">
-                <circle cx="93" cy="188" r="4"/><circle cx="185" cy="186" r="4"/><circle cx="277" cy="190" r="4"/>
-                <circle cx="369" cy="191" r="4"/><circle cx="461" cy="185" r="4"/><circle cx="553" cy="186" r="4"/>
-                <circle cx="645" cy="150" r="6.5" stroke="var(--card-solid)" stroke-width="2"/>
-              </g>
-              <g fill="var(--red)" font-size="11.5" font-weight="700" text-anchor="middle">
-                <text x="93" y="176">38</text><text x="185" y="174">44</text><text x="277" y="178">26</text>
-                <text x="369" y="179">22</text><text x="461" y="173">51</text><text x="553" y="174">47</text>
-              </g>
-              <text x="645" y="132" font-size="12.5" font-weight="800" fill="#fff" text-anchor="middle">212</text>
-              <g fill="var(--ink-2)" font-size="12.5" text-anchor="middle">
-                <text x="93" y="222">周四</text><text x="185" y="222">周五</text><text x="277" y="222">周六</text>
-                <text x="369" y="222">周日</text><text x="461" y="222">周一</text><text x="553" y="222">周二</text>
-                <text x="645" y="222" fill="var(--red)" font-weight="700">周三（今天）</text>
-              </g>
-              <g>
-                <rect x="472" y="8" width="244" height="34" rx="9" fill="var(--red-soft)"/>
-                <text x="594" y="29" text-anchor="middle" font-size="12" fill="var(--red)" font-weight="700">上游失败 212 次 · 最终失败 96 次</text>
-              </g>
-            </svg>
+            <div id="trendChart"><p class="sub">加载趋势数据…</p></div>
           </div>
-          <div class="legend">
-            <span><i style="background:var(--accent)"></i>调用次数</span>
-            <span><i style="background:var(--red);border-radius:50%"></i>上游失败尝试次数（独立刻度）</span>
-            <span>口径说明：红线为上游失败尝试次数。周三 09:12–10:03 CodeArts 上游 502 共失败 212 次，其中 116 次经降级后成功，最终失败 96 次（与上方卡片一致）</span>
-          </div>
+          <div class="legend" id="trendLegend"></div>
         </div>
 
         <div class="card section-gap">
@@ -567,7 +523,7 @@
           </div>
           <div id="chainHealthSummary" style="margin-top:14px"></div>
           <div class="chain-list" id="chainList" style="margin-top:12px"></div>
-          <p class="f-hint" style="margin-top:14px">提示：手机上拖动不方便时，可用每个节点右侧的 ↑ ↓ 按钮调整顺序。停用的节点保留在链上但不参与降级。</p>
+          <p class="f-hint" style="margin-top:14px">提示：手机上拖动不方便时，可用每个节点右侧的 ↑ ↓ 按钮调整顺序。停用的节点保留在链上但不参与降级。节点延迟 = 近 7 天 usage 按天统计的平均耗时（含失败尝试）；近 7 天无调用记录的节点显示「—」，不估算。</p>
         </div>
       </section>
 
@@ -632,7 +588,7 @@
 
           <div class="card">
             <h2>各供应商额度</h2>
-            <p class="sub">一眼看出谁快没钱了：红色为告急，黄色为偏紧</p>
+            <p class="sub">进度条只在能取到真实「已用 / 总额」时才画；取不到额度的行只显示账号数与状态并标注口径，不拿受限占比冒充用量。</p>
             <div id="quotaList"></div>
           </div>
         </div>
@@ -670,30 +626,29 @@
         <div class="grid c2">
           <div class="card">
             <h2>怎么连这个网关</h2>
-            <p class="sub">把下面三个值填进任意 OpenAI 兼容的客户端即可，模型名只填对外模型名一个</p>
+            <p class="sub">网关 API 只监听服务器本机 <span class="mono">127.0.0.1:8790</span> 与 docker 网桥，不绑公网 IP，<b>公网直连 IP:8790 不通</b>，当前也没有配置公网 API 入口。下面是真实可达的接入方式：客户端跑在服务器本机时用本机地址；管理面板经控制台登录后从 <span class="mono">/relay/</span> 进入。地址、密钥、模型名均在登录后从 relay 实时读取，静态页面不含密钥。</p>
             <div class="copy-row">
-              <div class="val"><div class="k">API 地址 · BASE URL</div><div class="v mono ellipsis">https://gateway.dafeiyu.example.com/v1</div></div>
-              <button class="btn small" type="button" data-copy="https://gateway.dafeiyu.example.com/v1">复制</button>
+              <div class="val"><div class="k">API 地址 · BASE URL（仅服务器本机）</div><div class="v mono ellipsis" id="accessBase">加载中…</div></div>
+              <button class="btn small" type="button" id="copyBaseBtn">复制</button>
             </div>
             <div class="copy-row">
-              <div class="val"><div class="k">密钥 · API KEY</div><div class="v mono ellipsis">sk-dfy-••••••••••••••••3f9a</div></div>
-              <button class="btn small" type="button" data-copy="sk-dfy-demo-9c1e7a42b8d04f6e5a3c2b190d77e3f9a">复制</button>
+              <div class="val"><div class="k">管理面板入口（需先登录控制台）</div><div class="v mono ellipsis" id="accessPanel">加载中…</div></div>
+              <button class="btn small" type="button" id="copyPanelBtn">复制</button>
             </div>
             <div class="copy-row">
-              <div class="val"><div class="k">模型名 · MODEL</div><div class="v mono ellipsis">dafeiyu-max</div></div>
-              <button class="btn small" type="button" data-copy="dafeiyu-max">复制</button>
+              <div class="val"><div class="k">密钥 · API KEY（复制为真实密钥）</div><div class="v mono ellipsis" id="accessKey">加载中…</div></div>
+              <button class="btn small" type="button" id="copyKeyBtn">复制</button>
             </div>
-            <label class="f-label" style="margin-top:16px">curl 示例（可直接粘贴运行）</label>
-            <pre class="code" id="curlCode">curl https://gateway.dafeiyu.example.com/v1/chat/completions \
-  -H "Authorization: Bearer sk-dfy-demo-9c1e7a42b8d04f6e5a3c2b190d77e3f9a" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "dafeiyu-max",
-    "messages": [{"role": "user", "content": "你好"}]
-  }'</pre>
+            <div class="copy-row">
+              <div class="val"><div class="k">模型名 · MODEL</div><div class="v mono ellipsis" id="accessModel">加载中…</div></div>
+              <button class="btn small" type="button" id="copyModelBtn">复制</button>
+            </div>
+            <label class="f-label" style="margin-top:16px">curl 示例（在服务器本机执行，可直接粘贴）</label>
+            <pre class="code" id="curlCode">加载中…</pre>
             <div class="btn-row" style="margin-top:12px">
               <button class="btn" type="button" id="copyCurlBtn">📋 复制 curl 示例</button>
             </div>
+            <p class="f-hint" style="margin-top:12px">外部机器要调用时，需要先自己打通到服务器本机的通道（如 SSH 隧道把本机端口转发到 127.0.0.1:8790），再把 BASE URL 换成隧道地址；不要把 8790 直接暴露到公网。</p>
           </div>
 
           <div>
@@ -725,12 +680,12 @@
               <div style="display:grid;gap:13px">
                 <div>
                   <label class="f-label" for="globalModelName">对外模型名</label>
-                  <input class="f-input mono" id="globalModelName" value="dafeiyu-max" />
+                  <input class="f-input mono" id="globalModelName" value="dafeiyu" />
                 </div>
                 <div>
                   <label class="f-label" for="globalKey">网关密钥</label>
                   <input class="f-input mono" id="globalKey" type="password" placeholder="留空表示不修改" autocomplete="new-password" />
-                  <p class="f-hint">当前密钥已配置（尾号 3f9a）。输入框留空保存 = 保持原密钥不变。</p>
+                  <p class="f-hint" id="globalKeyHint">当前密钥状态读取中…输入框留空保存 = 保持原密钥不变。</p>
                 </div>
                 <div>
                   <label class="f-label" for="cooldownSec">失败冷却时长（秒）</label>
@@ -751,8 +706,8 @@
         <div class="card">
           <div class="flex-between">
             <div>
-              <h2>MiniMax 多模态专区</h2>
-              <p class="sub" style="margin-bottom:0">当前账号：MiniMax 主账号 · 标准套餐 · 积分余额 12,480（永不过期）</p>
+              <h2>MiniMax 专区</h2>
+              <p class="sub" style="margin-bottom:0" id="mmStatusLine">读取 MiniMax 账号与余额中…</p>
             </div>
             <div class="mm-seg" role="tablist" aria-label="MiniMax 功能">
               <button type="button" data-mm="chat" aria-selected="true">💬 聊天</button>
@@ -761,99 +716,60 @@
             </div>
           </div>
 
-          <!-- 聊天 -->
+          <!-- 聊天：经 relay 服务端直连 MiniMax 上游，密钥不下发到页面 -->
           <div id="mm-chat" style="margin-top:18px">
             <div class="form-grid" style="margin-bottom:12px">
               <div>
-                <label class="f-label" for="chatModel">聊天模型</label>
-                <select class="f-select" id="chatModel">
-                  <option>MiniMax-M2.1（上下文 200K）</option>
-                  <option>MiniMax-M2（上下文 200K）</option>
-                </select>
+                <label class="f-label" for="chatModel">聊天模型（已启用）</label>
+                <select class="f-select" id="chatModel"><option value="">读取中…</option></select>
               </div>
               <div style="display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;padding-bottom:4px">
                 <span style="display:inline-flex;align-items:center;gap:9px;font-size:13.5px;font-weight:650">
                   <label class="switch"><input type="checkbox" id="thinkToggle" checked /><span class="track"></span></label>
-                  显示思考过程
+                  显示思考过程（上游返回时）
                 </span>
-                <span class="f-hint" style="margin:0">支持图片 / 视频作为输入 · 上下文最长 200K tokens</span>
+                <span class="f-hint" style="margin:0">支持文字与图片输入；视频输入未接入</span>
               </div>
             </div>
             <div class="chat-box" id="chatBox">
-              <div class="bubble ai">你好，我是 MiniMax。可以发文字、图片或视频给我，图片和视频我都能看懂。</div>
+              <div class="bubble ai">这里是真实 MiniMax 聊天：消息经 relay 服务端直连 MiniMax 上游，回复下方会标注实际模型与耗时。</div>
             </div>
             <div id="attachPreview" class="btn-row" style="margin-top:8px"></div>
             <div style="display:flex;gap:9px;margin-top:12px;flex-wrap:wrap">
               <input class="f-input" id="chatInput" placeholder="输入消息，Enter 发送…" style="flex:1 1 220px" />
               <label class="btn" for="chatImgFile">🖼️ 图片</label>
               <input type="file" id="chatImgFile" accept="image/*" class="hidden" />
-              <label class="btn" for="chatVidFile">🎞️ 视频</label>
-              <input type="file" id="chatVidFile" accept="video/*" class="hidden" />
+              <button class="btn" type="button" disabled title="视频输入未接入">🎞️ 视频（未接入）</button>
               <button class="btn primary" type="button" id="chatSendBtn">发送</button>
+              <button class="btn" type="button" id="mmSendGroupBtn" disabled title="发送到群未接入">🤖 发送回复到群（未接入）</button>
             </div>
+            <p class="f-hint" id="mmQqHint" style="margin-top:10px">发送到群状态读取中…</p>
           </div>
 
-          <!-- 生图 -->
+          <!-- 生图：未开通，禁用 -->
           <div id="mm-image" class="hidden" style="margin-top:18px">
-            <div style="display:grid;gap:13px">
+            <div class="cost-note">⚠️ <span><b>生图未开通。</b><span id="mmImageReason">当前仅配置 MiniMax Code OAuth 凭证（聊天与签到积分），未配置 MiniMax 开放平台 API Key，无法调用生图接口。</span>这里不会生成占位图冒充结果；配好开放平台密钥后再接入真实异步任务。</span></div>
+            <div style="display:grid;gap:13px;margin-top:14px;opacity:.55">
               <div>
                 <label class="f-label" for="imgPrompt">画面描述</label>
-                <textarea class="f-area" id="imgPrompt" placeholder="例如：一只胖橘猫坐在窗台上晒太阳，水彩画风格">一只圆滚滚的橘猫坐在洒满阳光的窗台上，旁边有一盆绿植，水彩画风格，暖色调</textarea>
+                <textarea class="f-area" id="imgPrompt" placeholder="生图未开通" disabled></textarea>
               </div>
-              <div class="form-grid">
-                <div>
-                  <label class="f-label" for="imgSize">尺寸 / 比例</label>
-                  <select class="f-select" id="imgSize">
-                    <option value="1024x1024">1024 × 1024（1:1 方图）</option>
-                    <option value="1280x720">1280 × 720（16:9 横图）</option>
-                    <option value="720x1280">720 × 1280（9:16 竖图）</option>
-                    <option value="768x768">768 × 768（小方图）</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="f-label" for="imgCount">生成张数</label>
-                  <select class="f-select" id="imgCount">
-                    <option value="1">1 张</option><option value="2">2 张</option>
-                    <option value="3">3 张</option><option value="4" selected>4 张</option>
-                  </select>
-                </div>
-              </div>
-              <div class="cost-note">💰 <span><b>按张计费：</b>生图 4 积分 / 张，本次选择 <b id="imgCostCount">4 张</b>，预计消耗 <b id="imgCostTotal">16 积分</b>。点击生成后会再次弹窗确认，不会直接扣费。一般几秒到十几秒出图。</span></div>
               <div class="btn-row">
-                <button class="btn primary" type="button" id="genImageBtn">🎨 开始生图</button>
-                <p class="f-hint" style="margin-top:10px;color:#f5a524"><b>⚠ 生图未接入</b>：MiniMax 开放平台余额为 0，当前无法真正调用。下方按钮只会生成占位示意图。</p>
+                <button class="btn primary" type="button" id="genImageBtn" disabled>🎨 开始生图（未开通）</button>
               </div>
             </div>
           </div>
 
-          <!-- 生视频 -->
+          <!-- 生视频：未开通，禁用 -->
           <div id="mm-video" class="hidden" style="margin-top:18px">
-            <div style="display:grid;gap:13px">
+            <div class="cost-note">⚠️ <span><b>生视频未开通。</b><span id="mmVideoReason">当前仅配置 MiniMax Code OAuth 凭证（聊天与签到积分），未配置 MiniMax 开放平台 API Key，无法调用生视频接口。</span>这里不会记录占位任务冒充进度；配好开放平台密钥后再接入真实异步任务。</span></div>
+            <div style="display:grid;gap:13px;margin-top:14px;opacity:.55">
               <div>
                 <label class="f-label" for="vidPrompt">视频描述</label>
-                <textarea class="f-area" id="vidPrompt" placeholder="例如：海浪拍打礁石，慢镜头，夕阳余晖">海边夕阳，海浪轻轻拍打礁石，镜头缓慢推进，金色余晖洒在海面上</textarea>
+                <textarea class="f-area" id="vidPrompt" placeholder="生视频未开通" disabled></textarea>
               </div>
-              <div class="form-grid">
-                <div>
-                  <label class="f-label" for="vidModel">视频模型</label>
-                  <select class="f-select" id="vidModel">
-                    <option value="standard">Hailuo 2.3 · 标准版（当前套餐可用）</option>
-                    <option value="flagship">Hailuo 2.3 · 旗舰版（需专业套餐）</option>
-                  </select>
-                  <p class="f-hint">视频模型有套餐门槛：旗舰版需要专业套餐，标准套餐账号选了会给出友好提示，不会硬报错。</p>
-                </div>
-                <div>
-                  <label class="f-label" for="vidDuration">时长 / 比例</label>
-                  <select class="f-select" id="vidDuration">
-                    <option>6 秒 · 16:9</option><option>10 秒 · 16:9</option><option>6 秒 · 9:16</option>
-                  </select>
-                </div>
-              </div>
-              <div class="cost-note">💰 <span><b>按次计费：</b>生视频 25 积分 / 次。视频生成是分钟级任务，提交后可以放心离开这一页，回来在下方任务列表里看进度和结果，不会丢。</span></div>
-              <div id="vidGateSlot"></div>
               <div class="btn-row">
-                <button class="btn primary" type="button" id="genVideoBtn">🎬 开始生视频</button>
-                <p class="f-hint" style="margin-top:10px;color:#f5a524"><b>⚠ 生视频未接入</b>：同上，余额为 0，只能记录占位任务。</p>
+                <button class="btn primary" type="button" id="genVideoBtn" disabled>🎬 开始生视频（未开通）</button>
               </div>
             </div>
           </div>
@@ -862,12 +778,11 @@
         <div class="card section-gap">
           <div class="flex-between">
             <div>
-              <h2>任务列表</h2>
-              <p class="sub" style="margin-bottom:0">生图 / 生视频都是异步任务：排队、进度、结果、失败原因都在这里；任务会保存在本机，刷新或离开再回来不丢</p>
+              <h2>生图 / 生视频任务</h2>
+              <p class="sub" style="margin-bottom:0">生图、生视频均未开通，因此没有真实任务；旧版占位演示任务已清除，不再保存在本机。</p>
             </div>
-            <button class="btn small" type="button" id="clearDoneBtn">清理已结束任务</button>
           </div>
-          <div id="taskList" style="margin-top:14px"></div>
+          <div id="taskList" style="margin-top:14px"><p style="color:var(--ink-2);font-size:14px;margin:6px 0">暂无真实任务（生图 / 生视频未开通）。</p></div>
         </div>
       </section>
     </div>
@@ -948,8 +863,29 @@
 
       /* 把 relay 的 state 映射成页面要的形状 */
       var RS = null;   /* relay state 缓存 */
+      var ACCESS = { base: '', panel: '', key: '', model: '' };   /* 登录后由 /api/state 填充 */
 
       function mapChain(st) {
+        /* 近 7 天 usage 平均耗时：usage.days[日期].models[provider/model].ms 为总耗时 */
+        var latencyByKey = {};
+        var days = (st.usage && st.usage.days) || {};
+        for (var off = -6; off <= 0; off++) {
+          var day = days[shanghaiDay(off)];
+          if (!day || !day.models) continue;
+          Object.keys(day.models).forEach(function (k) {
+            var m = day.models[k] || {};
+            var agg = latencyByKey[k] = latencyByKey[k] || { ms: 0, calls: 0 };
+            agg.ms += Number(m.ms) || 0;
+            agg.calls += Number(m.calls) || 0;
+          });
+        }
+        function fmtLatency(key) {
+          var agg = latencyByKey[key];
+          if (!agg || !agg.calls) return '—（近7天无调用）';
+          var avg = agg.ms / agg.calls;
+          var txt = avg < 1000 ? Math.round(avg) + 'ms' : (avg / 1000).toFixed(1) + 's';
+          return txt + '（近7天均值 · ' + agg.calls + ' 次）';
+        }
         var health = {};
         (st.health || []).forEach(function (h) { health[h.key] = h; });
         var provs = {};
@@ -973,7 +909,7 @@
             model: e.modelId,
             status: status,
             enabled: e.enabled !== false,
-            latency: h.lastOkAt ? '—' : '—',
+            latency: fmtLatency(key),
             note: cooling ? '冷却至 ' + new Date(h.downUntil).toLocaleTimeString('zh-CN')
                  : (h.lastError ? String(h.lastError).slice(0, 60)
                  : (h.ok ? '运行正常' : '未探测'))
@@ -1007,7 +943,11 @@
           var gm = document.getElementById('globalModelName');
           if (gm) gm.value = st.exposeModel || '';
           var gk = document.getElementById('globalKey');
-          if (gk) gk.value = st.apiKey || '';
+          if (gk) gk.value = '';   /* 不回填明文；留空保存 = 不修改 */
+          var gkh = document.getElementById('globalKeyHint');
+          if (gkh) gkh.textContent = st.apiKey
+            ? '当前密钥已配置（尾号 ' + String(st.apiKey).slice(-4) + '）。输入框留空保存 = 保持原密钥不变。'
+            : '当前未配置密钥。';
           var cd = document.getElementById('cooldownSec');
           if (cd) cd.value = Math.round((st.failover && st.failover.cooldownMs || 60000) / 1000);
           /* 看图模型 */
@@ -1017,18 +957,46 @@
             vp.value = st.visionModel.providerId || '';
             if (vm) vm.value = st.visionModel.modelId || '';
           }
-          /* 接入信息 */
+          /* 接入信息：8790 只听本机 loopback，公网直连不通；面板经控制台 /relay/ */
+          var rt = st.runtime || {};
+          var port = rt.port || 8790;
+          ACCESS.base = 'http://127.0.0.1:' + port + '/v1';
+          ACCESS.panel = location.origin + RBASE + '/';
+          ACCESS.key = st.apiKey || '';
+          ACCESS.model = st.exposeModel || '';
+          var setTxt = function (id, txt) { var el = document.getElementById(id); if (el) el.textContent = txt; };
+          setTxt('accessBase', ACCESS.base + '（仅服务器本机可达）');
+          setTxt('accessPanel', ACCESS.panel);
+          setTxt('accessKey', ACCESS.key ? '••••••••••••' + ACCESS.key.slice(-4) : '未配置');
+          setTxt('accessModel', ACCESS.model || '未配置');
           var curl = document.getElementById('curlCode');
           if (curl) {
-            var rt = st.runtime || {};
-            var host = rt.publicHost || location.hostname;
-            var base = 'http://' + host + ':' + (rt.port || 8790) + '/v1';
-            curl.textContent = 'curl ' + base + '/chat/completions \\\n'
-              + '  -H "Authorization: Bearer ' + (st.apiKey || '') + '" \\\n'
+            curl.textContent = '# 在服务器本机执行（8790 不绑公网，外部机器需先做 SSH 隧道转发）\n'
+              + 'curl ' + ACCESS.base + '/chat/completions \\\n'
+              + '  -H "Authorization: Bearer ' + ACCESS.key + '" \\\n'
               + '  -H "Content-Type: application/json" \\\n'
-              + '  -d \'{"model":"' + (st.exposeModel || 'dafeiyu') + '","messages":[{"role":"user","content":"你好"}]}\'';
+              + '  -d \'{"model":"' + ACCESS.model + '","messages":[{"role":"user","content":"你好"}]}\'';
           }
           return st;
+        });
+      }
+
+      /* ================= 页眉网关探活（真实请求 /api/ping） ================= */
+      function probeGateway() {
+        return rget('/ping').then(function (r) {
+          var txt = document.getElementById('gwStatusText');
+          var dot = document.getElementById('gwDot');
+          if (!txt) return r;
+          var c = r.chain || {};
+          txt.textContent = '网关运行中 · 健康 ' + (c.healthy || 0) + '/' + (c.enabled || 0) + ' 节点'
+            + (c.cooldown ? ' · 冷却 ' + c.cooldown : '') + (c.down ? ' · 故障 ' + c.down : '');
+          if (dot) dot.style.background = (c.down || c.cooldown) ? 'var(--amber)' : 'var(--green)';
+          return r;
+        }).catch(function (e) {
+          var txt = document.getElementById('gwStatusText');
+          var dot = document.getElementById('gwDot');
+          if (txt) txt.textContent = '网关探活失败（' + (e && e.message ? e.message : e) + '）';
+          if (dot) dot.style.background = 'var(--red)';
         });
       }
 
@@ -1039,7 +1007,7 @@
         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
         document.documentElement.dataset.themeMode = mode;
         document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-        try { localStorage.setItem('dfy_theme', mode); } catch (e) {}
+        try { localStorage.setItem('dfy-theme-pref', mode); } catch (e) {}
         themeBtns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.themeMode === mode ? 'true' : 'false'); });
       }
       themeBtns.forEach(function (b) {
@@ -1117,6 +1085,112 @@
         });
       })();
 
+
+      /* ================= 概览真实统计（usage.days 按天聚合） ================= */
+      function shanghaiDay(offset) {
+        var todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+        var base = new Date(todayStr + 'T12:00:00Z');
+        base.setUTCDate(base.getUTCDate() + offset);
+        return base.toISOString().slice(0, 10);
+      }
+      function renderOverviewStats() {
+        var days = (RS && RS.usage && RS.usage.days) || {};
+        function dayData(offset) {
+          var key = shanghaiDay(offset);
+          var d = days[key] || {};
+          return {
+            key: key,
+            calls: d.calls || 0,
+            errors: d.errors || 0,
+            prompt: d.promptTokens || 0,
+            completion: d.completionTokens || 0,
+            has: !!days[key]
+          };
+        }
+        var today = dayData(0), yest = dayData(-1);
+        var fmt = function (n) { return n.toLocaleString('en-US'); };
+        var fmtM = function (n) { return (n / 1e6).toFixed(2) + 'M'; };
+
+        var el;
+        el = document.getElementById('statCalls');
+        if (el) el.textContent = fmt(today.calls);
+        el = document.getElementById('statCallsDelta');
+        if (el) {
+          if (yest.calls > 0) {
+            var pct = (today.calls - yest.calls) / yest.calls * 100;
+            el.innerHTML = '较昨日 ' + fmt(yest.calls) + ' 次 <b class="' + (pct >= 0 ? 'up' : 'down-bad') + '">'
+              + (pct >= 0 ? '↑ ' : '↓ ') + Math.abs(pct).toFixed(1) + '%</b>';
+          } else {
+            el.textContent = '昨日无调用记录';
+          }
+        }
+        var tok = today.prompt + today.completion;
+        el = document.getElementById('statTokens');
+        if (el) el.textContent = fmtM(tok);
+        el = document.getElementById('statTokensDelta');
+        if (el) el.textContent = '输入 ' + fmtM(today.prompt) + ' · 输出 ' + fmtM(today.completion)
+          + (today.calls ? ' · 平均每次约 ' + fmt(Math.round(tok / today.calls)) + ' tokens' : '');
+        el = document.getElementById('statErrors');
+        if (el) el.textContent = fmt(today.errors);
+        el = document.getElementById('statErrorsDelta');
+        if (el) el.innerHTML = today.calls
+          ? '失败率 <b class="' + (today.errors ? 'down-bad' : 'up') + '">' + (today.errors / today.calls * 100).toFixed(2) + '%</b> · 上游失败尝试次数'
+          : '今日暂无调用';
+
+        /* 最近 7 天趋势 */
+        var week = [];
+        for (var i = -6; i <= 0; i++) week.push(dayData(i));
+        var maxCalls = Math.max.apply(null, week.map(function (d) { return d.calls; }).concat([1]));
+        var maxErr = Math.max.apply(null, week.map(function (d) { return d.errors; }).concat([0]));
+        var totalErr = week.reduce(function (a, d) { return a + d.errors; }, 0);
+        var totalCalls = week.reduce(function (a, d) { return a + d.calls; }, 0);
+        var badge = document.getElementById('trendBadge');
+        if (badge) {
+          badge.className = 'badge ' + (totalErr ? 'b-down' : 'b-healthy');
+          badge.textContent = totalErr ? ('近7天失败 ' + totalErr + ' 次') : '近7天无失败';
+        }
+        var W = 720, H = 250, baseY = 200, topY = 34, chartH = baseY - topY;
+        var niceMax = Math.ceil(maxCalls / 100) * 100;
+        if (niceMax < 100) niceMax = 100;
+        var out = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="最近一周调用与失败趋势图">';
+        [0.25, 0.5, 0.75, 1].forEach(function (f) {
+          var y = baseY - chartH * f;
+          out += '<line x1="46" y1="' + y + '" x2="700" y2="' + y + '" stroke="var(--line)" stroke-width="1"/>';
+          out += '<text x="8" y="' + (y + 4) + '" fill="var(--ink-3)" font-size="11">' + fmt(Math.round(niceMax * f)) + '</text>';
+        });
+        var pts = [];
+        week.forEach(function (d, idx) {
+          var x = 70 + idx * 92, cx = x + 23;
+          var h = d.calls / niceMax * chartH;
+          var isToday = idx === 6;
+          out += '<rect x="' + x + '" y="' + (baseY - h) + '" width="46" height="' + Math.max(h, 0) + '" rx="7" fill="var(--accent)" opacity="' + (isToday ? '.95' : '.7') + '"><title>'
+            + d.key + ' 调用 ' + d.calls + ' 次，失败 ' + d.errors + ' 次</title></rect>';
+          out += '<text x="' + cx + '" y="' + (baseY - h - 6) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink-2)">' + fmt(d.calls) + '</text>';
+          var ey = maxErr ? (196 - d.errors / maxErr * 46) : 196;
+          pts.push(cx + ',' + ey.toFixed(1));
+          var wd = '日一二三四五六'[new Date(d.key + 'T12:00:00Z').getUTCDay()];
+          out += '<text x="' + cx + '" y="222" text-anchor="middle" font-size="12.5" fill="var(--ink-2)"'
+            + (isToday ? ' font-weight="700"' : '') + '>周' + wd + (isToday ? '（今天）' : '') + '</text>';
+          out += '<text x="' + cx + '" y="240" text-anchor="middle" font-size="10.5" fill="var(--ink-3)">' + d.key.slice(5) + '</text>';
+        });
+        out += '<polyline points="' + pts.join(' ') + '" fill="none" stroke="var(--red)" stroke-width="2.4" stroke-linejoin="round"/>';
+        week.forEach(function (d, idx) {
+          var cx = 70 + idx * 92 + 23;
+          var ey = maxErr ? (196 - d.errors / maxErr * 46) : 196;
+          out += '<circle cx="' + cx + '" cy="' + ey.toFixed(1) + '" r="4" fill="var(--red)"><title>'
+            + d.key + ' 失败 ' + d.errors + ' 次</title></circle>';
+          out += '<text x="' + cx + '" y="' + (ey - 9).toFixed(1) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--red)">' + d.errors + '</text>';
+        });
+        out += '</svg>';
+        var chart = document.getElementById('trendChart');
+        if (chart) chart.innerHTML = out;
+        var legend = document.getElementById('trendLegend');
+        if (legend) legend.innerHTML =
+          '<span><i style="background:var(--accent)"></i>调用次数</span>'
+          + '<span><i style="background:var(--red);border-radius:50%"></i>上游失败尝试次数（独立刻度）</span>'
+          + '<span>口径：近7天共 ' + fmt(totalCalls) + ' 次上游尝试、失败 ' + totalErr + ' 次；含降级重试，按 Asia/Shanghai 日期统计，数据来自 relay-state.json 按天聚合</span>';
+      }
+
       /* ================= 数据：降级链 ================= */
       var STATUS = {
         healthy: { label: '健康', cls: 'b-healthy' },
@@ -1130,7 +1204,7 @@
         var st = effStatus(n), s = STATUS[st];
         var html = '<div class="node-order">' + (i + 1) + '</div>' +
           '<div class="node-main"><div class="nm"><span class="mono ellipsis" style="max-width:340px">' + esc(n.model) + '</span><span class="prov">' + esc(n.provider) + '</span></div>' +
-          '<div class="node-meta">' + esc(n.note) + (n.status === 'healthy' && n.enabled ? ' · 延迟 ' + esc(n.latency) : '') + '</div></div>' +
+          '<div class="node-meta">' + esc(n.note) + (' · 延迟 ' + esc(n.latency)) + '</div></div>' +
           '<span class="badge ' + s.cls + '">' + s.label + '</span>';
         return html;
       }
@@ -1339,7 +1413,7 @@
           '<div><label class="f-label">名称</label><input class="f-input" id="pfName" value="' + esc(p.name) + '" placeholder="例如：MiniMax 官方" /></div>' +
           '<div><label class="f-label">协议</label><select class="f-select" id="pfProto">' +
           ['OpenAI 兼容', 'Anthropic 兼容', 'Google 兼容', '自定义'].map(function (x) { return '<option' + (x === p.protocol ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
-          '<div><label class="f-label">API 地址</label><input class="f-input mono" id="pfBase" value="' + esc(p.base) + '" placeholder="https://api.example.com/v1" /></div>' +
+          '<div><label class="f-label">API 地址</label><input class="f-input mono" id="pfBase" value="' + esc(p.base) + '" placeholder="https://供应商域名/v1" /></div>' +
           '<div><label class="f-label">API 密钥 ' + (p.keySet ? '<span class="badge b-healthy">已配置</span>' : '<span class="badge b-down">未配置</span>') + '</label>' +
           '<input class="f-input mono" id="pfKey" type="password" placeholder="' + (p.keySet ? '留空表示不修改' : '请输入密钥') + '" autocomplete="new-password" />' +
           '<p class="f-hint">密码输入框，不回显明文；留空保存 = 保持原密钥。</p></div></div>' +
@@ -1448,16 +1522,20 @@
         var el = document.getElementById('quotaList');
         if (!el) return;
         el.innerHTML = quotas.map(function (q) {
-          var cls = q.pct >= 85 ? 'crit' : (q.pct >= 70 ? 'warn' : '');
-          var label = q.pct >= 85 ? '告急' : (q.pct >= 70 ? '偏紧' : '充足');
+          var hasPct = typeof q.pct === 'number' && isFinite(q.pct);
+          var cls = hasPct && q.pct >= 85 ? 'crit' : (hasPct && q.pct >= 70 ? 'warn' : '');
+          var badge = q.badge || (hasPct ? (q.pct >= 85 ? '告急' : (q.pct >= 70 ? '偏紧' : '充足')) : '');
+          var badgeCls = q.badgeCls || (hasPct && q.pct >= 85 ? 'soon' : '');
           return '<div style="margin-bottom:16px">'
             + '<div class="flex-between" style="gap:8px">'
             + '<b style="font-size:14px">' + esc(q.name) + '</b>'
             + '<span style="display:inline-flex;gap:7px;align-items:center;flex-wrap:wrap">'
             + '<span style="font-size:12.5px;color:var(--ink-2)">' + esc(q.left) + '</span>'
-            + (q.hint ? '<span class="expire-hint ' + (q.hintCls || '') + '">' + esc(q.hint) + '</span>' : '')
+            + (badge ? '<span class="expire-hint ' + badgeCls + '">' + esc(badge) + '</span>' : '')
             + '</span></div>'
-            + '<div class="bar" style="margin-top:7px"><i class="' + cls + '" style="width:' + Math.min(100, q.pct) + '%"></i></div>'
+            + (hasPct
+              ? '<div class="quota-bar"><div class="quota-fill ' + cls + '" style="width:' + Math.min(100, Math.max(0, q.pct)) + '%"></div></div>'
+              : '')
             + (q.note ? '<div style="font-size:12px;color:var(--ink-3);margin-top:6px">' + esc(q.note) + '</div>' : '')
             + '</div>';
         }).join('') || '<p style="color:var(--ink-3);padding:16px 0">暂无额度信息</p>';
@@ -1584,7 +1662,26 @@
             if (!a) return;
             if (!a.keySet) { toast('账号「' + a.name + '」还没配置密钥，测试失败——请先点「编辑 / 管理」补上密钥', true); return; }
             b.disabled = true; b.textContent = '测试中…';
-            setTimeout(function () { toast('账号「' + a.name + '」（' + groupOf(a).name + '）连接测试通过，密钥有效'); renderAccounts(); }, 650);
+            var kind = a._kind || 'workbuddy';
+            var job;
+            if (kind === 'minimax') {
+              job = rget('/minimax/status').then(function (st) {
+                if (st.quota && st.quota.ok) return 'MiniMax 余额实时查询成功（' + fmtCredit(st.quota.credit) + ' 积分），凭证有效';
+                throw new Error('MiniMax 余额查询失败：' + ((st.quota && st.quota.error) || '未知'));
+              });
+            } else if (kind === 'codearts') {
+              job = Promise.reject(new Error('CodeArts 无账号级测试/余额接口，未做假测试；以最近签到记录为准：' + ((a._raw && a._raw.lastCheckinMsg) || '无记录')));
+            } else {
+              job = rget('/accounts?credit=1').then(function (raw) {
+                var arr = raw[a.group] || [];
+                var me = arr.find(function (x) { return x.id === a.id; });
+                if (me && typeof me.credit === 'number') return 'WorkBuddy 积分实时查询成功（' + fmtCredit(me.credit) + ' 积分），凭证有效';
+                throw new Error('WorkBuddy 积分未取到（账号停用/未登录或上游未返回），不能判定凭证有效');
+              });
+            }
+            job.then(function (msg) { toast('账号「' + a.name + '」：' + msg); })
+              .catch(function (e) { toast('账号「' + a.name + '」测试未通过：' + (e && e.message ? e.message : e), true); })
+              .then(function () { renderAccounts(); });
           });
         });
         $$('#accountList [data-acct-del]').forEach(function (b) {
@@ -1814,6 +1911,17 @@
         }
       }
       $$('[data-copy]').forEach(function (b) { b.addEventListener('click', function () { copyText(b.dataset.copy, b.closest('.copy-row').querySelector('.k').textContent); }); });
+      [['copyBaseBtn', function () { return ACCESS.base; }, 'API 地址（本机）'],
+       ['copyPanelBtn', function () { return ACCESS.panel; }, '管理面板入口'],
+       ['copyKeyBtn', function () { return ACCESS.key; }, 'API 密钥'],
+       ['copyModelBtn', function () { return ACCESS.model; }, '模型名']].forEach(function (cfg) {
+        var btn = document.getElementById(cfg[0]);
+        if (btn) btn.addEventListener('click', function () {
+          var v = cfg[1]();
+          if (!v) { toast('数据还没加载完，稍后再复制', true); return; }
+          copyText(v, cfg[2]);
+        });
+      });
       $('#copyCurlBtn').addEventListener('click', function () { copyText($('#curlCode').textContent, 'curl 示例'); });
       /* 设置页保存：把对外模型名/密钥/冷却/看图模型一起提交 */
       function collectSettings() {
@@ -1847,7 +1955,7 @@
         });
       });
 
-      /* ================= MiniMax 专区 ================= */
+      /* ================= MiniMax 专区（真实接入） ================= */
       $$('.mm-seg button').forEach(function (b) {
         b.addEventListener('click', function () {
           $$('.mm-seg button').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
@@ -1855,300 +1963,191 @@
         });
       });
 
-      /* ---- 聊天 ---- */
-      var attachURL = null, attachKind = null;
-      function showAttach(url, kind, name) {
-        attachURL = url; attachKind = kind;
-        $('#attachPreview').innerHTML = '<span class="badge b-info">' + (kind === 'image' ? '🖼️ 已附加图片' : '🎞️ 已附加视频') + '：' + esc(name) + '</span>' +
-          '<button class="btn small" type="button" id="attachClear">移除附件</button>';
-        $('#attachClear').addEventListener('click', function () { attachURL = null; attachKind = null; $('#attachPreview').innerHTML = ''; });
+      /* 旧版占位演示任务：清除本机残留，绝不继续展示 */
+      try { localStorage.removeItem('dfy_mm_tasks_v1'); } catch (e) {}
+
+      var mmStatus = null;
+      var mmStatusAt = 0;
+      var mmHistory = [];   /* 本次打开页面内的真实对话上下文 */
+      var mmLastReply = '';
+
+      function fmtCredit(n) {
+        return Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 3 });
       }
-      $('#chatImgFile').addEventListener('change', function () { if (this.files[0]) showAttach(URL.createObjectURL(this.files[0]), 'image', this.files[0].name); });
-      $('#chatVidFile').addEventListener('change', function () { if (this.files[0]) showAttach(URL.createObjectURL(this.files[0]), 'video', this.files[0].name); });
+      function loadMmStatus(force) {
+        if (!force && mmStatus && Date.now() - mmStatusAt < 60000) return Promise.resolve(mmStatus);
+        return rget('/minimax/status').then(function (st) {
+          mmStatus = st; mmStatusAt = Date.now();
+          var line = document.getElementById('mmStatusLine');
+          var acc = (st.accounts || [])[0];
+          var q = st.quota || {};
+          var parts = [];
+          parts.push(acc ? ('当前账号：' + (acc.label || acc.id) + (acc.enabled ? '' : '（已停用）')) : '未配置 MiniMax 账号');
+          if (q.ok && q.credit != null) {
+            parts.push('积分余额 ' + fmtCredit(q.credit) + '（实时查询）');
+            if (q.creditFree != null || q.creditPurchased != null) {
+              parts.push('免费/签到 ' + fmtCredit(q.creditFree || 0) + ' · 购买 ' + fmtCredit(q.creditPurchased || 0));
+            }
+            parts.push(q.hasTokenPlan ? ('Token Plan：' + (q.planTier || '已开通')) : 'Token Plan：未开通');
+          } else if (acc && acc.lastCheckinMsg) {
+            parts.push('余额实时查询失败（' + (q.error || '未知') + '），最近签到记录：' + acc.lastCheckinMsg);
+          } else {
+            parts.push('积分余额：无数据');
+          }
+          parts.push('聊天' + (st.capabilities && st.capabilities.chat ? '已接入' : '未接入') + ' · 生图/生视频未开通');
+          if (line) line.textContent = parts.join(' · ');
+          var sel = document.getElementById('chatModel');
+          if (sel) {
+            var cur = sel.value;
+            sel.innerHTML = (st.models || []).map(function (m) {
+              return '<option value="' + esc(m) + '"' + (m === cur ? ' selected' : '') + '>' + esc(m) + '</option>';
+            }).join('') || '<option value="">无已启用模型</option>';
+          }
+          var sendBtn = document.getElementById('chatSendBtn');
+          if (sendBtn) sendBtn.disabled = !(st.capabilities && st.capabilities.chat);
+          var qq = st.qq || {};
+          var qqBtn = document.getElementById('mmSendGroupBtn');
+          var qqHint = document.getElementById('mmQqHint');
+          if (qqBtn) {
+            qqBtn.disabled = !qq.available;
+            qqBtn.textContent = qq.available ? '🤖 发送回复到群' : '🤖 发送回复到群（未接入）';
+            qqBtn.title = qq.available ? '选择群后发送最近一条 MiniMax 回复' : (qq.reason || '发送到群未接入');
+          }
+          if (qqHint) qqHint.textContent = qq.available
+            ? '发送到群已接入：OneBot 群列表可读（' + (qq.groupCount == null ? '?' : qq.groupCount) + ' 个群），发送前会选群并确认。'
+            : ('发送到群未接入：' + (qq.reason || 'OneBot 不可用') + '。按钮已禁用，不会假装发送。');
+          return st;
+        }).catch(function (e) {
+          var line = document.getElementById('mmStatusLine');
+          if (line) line.textContent = 'MiniMax 状态读取失败：' + (e && e.message ? e.message : e);
+          throw e;
+        });
+      }
+
+      /* ---- 聊天（真实调用） ---- */
+      var attachDataUrl = null, attachName = '';
+      function clearAttach() {
+        attachDataUrl = null; attachName = '';
+        $('#attachPreview').innerHTML = '';
+        var f = document.getElementById('chatImgFile'); if (f) f.value = '';
+      }
+      $('#chatImgFile').addEventListener('change', function () {
+        var file = this.files && this.files[0];
+        if (!file) return;
+        if (file.size > 9 * 1024 * 1024) { toast('图片过大（上限约 9MB）', true); this.value = ''; return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+          attachDataUrl = String(reader.result || '');
+          attachName = file.name;
+          $('#attachPreview').innerHTML = '<span class="badge b-info">🖼️ 已附加图片：' + esc(attachName) + '</span>'
+            + '<button class="btn small" type="button" id="attachClear">移除附件</button>';
+          $('#attachClear').addEventListener('click', clearAttach);
+        };
+        reader.onerror = function () { toast('图片读取失败', true); };
+        reader.readAsDataURL(file);
+      });
+
+      var mmSending = false;
       function sendChat() {
+        if (mmSending) return;
         var inp = $('#chatInput'), text = inp.value.trim();
-        if (!text && !attachURL) { toast('先输入点内容，或附加一张图片 / 一段视频', true); return; }
+        if (!text && !attachDataUrl) { toast('先输入点内容，或附加一张图片', true); return; }
+        var model = document.getElementById('chatModel').value;
+        if (!model) { toast('没有已启用的 MiniMax 聊天模型', true); return; }
         var box = $('#chatBox');
         var me = document.createElement('div');
         me.className = 'bubble me';
-        me.textContent = text || '（请看这份附件）';
-        if (attachURL) {
-          if (attachKind === 'image') { var im = document.createElement('img'); im.src = attachURL; im.alt = '用户附加的图片'; me.appendChild(im); }
-          else { var vd = document.createElement('video'); vd.src = attachURL; vd.controls = true; me.appendChild(vd); }
+        me.textContent = text || '（请看这张图片）';
+        if (attachDataUrl) {
+          var im = document.createElement('img');
+          im.src = attachDataUrl; im.alt = '用户附加的图片';
+          me.appendChild(im);
         }
         box.appendChild(me);
-        inp.value = ''; attachURL = null; attachKind = null; $('#attachPreview').innerHTML = '';
+        var userContent = attachDataUrl
+          ? [{ type: 'text', text: text || '请描述这张图片' },
+             { type: 'image_url', image_url: { url: attachDataUrl } }]
+          : text;
+        mmHistory.push({ role: 'user', content: userContent });
+        inp.value = ''; clearAttach();
         box.scrollTop = box.scrollHeight;
         var ai = document.createElement('div');
         ai.className = 'bubble ai';
-        if ($('#thinkToggle').checked) {
-          var think = document.createElement('details');
-          think.className = 'think-box';
-          think.innerHTML = '<summary>🧠 思考过程</summary>先识别用户输入的模态与意图；如包含图片 / 视频，先提取画面关键信息，再结合上下文（最长 200K）组织回答，最后按中文输出结论。';
-          ai.appendChild(think);
-        }
         var body = document.createElement('span');
-        body.textContent = '思考中…';
+        body.textContent = 'MiniMax 思考中…（真实调用上游）';
         ai.appendChild(body);
         box.appendChild(ai);
         box.scrollTop = box.scrollHeight;
-        var reply = '收到。这是一个演示回复：正式环境下这里会流式输出 MiniMax-M2.1 的回答' + (attachKind ? '' : '') + '，支持文字、图片、视频混合输入，思考过程可通过上方开关控制是否展示。';
-        var idx = 0;
-        body.textContent = '';
-        var timer = setInterval(function () {
-          idx += 3;
-          body.textContent = reply.slice(0, idx);
-          box.scrollTop = box.scrollHeight;
-          if (idx >= reply.length) clearInterval(timer);
-        }, 24);
+        mmSending = true;
+        var sendBtn = document.getElementById('chatSendBtn');
+        if (sendBtn) sendBtn.disabled = true;
+        rpost('/minimax/chat', { model: model, messages: mmHistory.slice(-12), maxTokens: 2048 })
+          .then(function (r) {
+            ai.innerHTML = '';
+            if (r.thinking && $('#thinkToggle').checked) {
+              var think = document.createElement('details');
+              think.className = 'think-box';
+              var sum = document.createElement('summary');
+              sum.textContent = '🧠 思考过程（上游返回）';
+              think.appendChild(sum);
+              think.appendChild(document.createTextNode(r.thinking));
+              ai.appendChild(think);
+            }
+            var span = document.createElement('span');
+            span.textContent = r.reply || '（上游返回空回复）';
+            ai.appendChild(span);
+            var meta = document.createElement('div');
+            meta.className = 'task-meta';
+            meta.textContent = '真实回复 · ' + (r.model || model) + ' · ' + (r.ms != null ? r.ms + 'ms' : '')
+              + (r.usage ? ' · tokens 输入 ' + (r.usage.prompt || 0) + ' / 输出 ' + (r.usage.completion || 0) : '');
+            ai.appendChild(meta);
+            mmLastReply = r.reply || '';
+            if (r.reply) mmHistory.push({ role: 'assistant', content: r.reply });
+            box.scrollTop = box.scrollHeight;
+            loadMmStatus(true).catch(function () {});
+          })
+          .catch(function (e) {
+            ai.innerHTML = '';
+            var span = document.createElement('span');
+            span.textContent = '❌ MiniMax 调用失败：' + (e && e.message ? e.message : e);
+            ai.appendChild(span);
+            box.scrollTop = box.scrollHeight;
+          })
+          .then(function () {
+            mmSending = false;
+            if (sendBtn) sendBtn.disabled = !(mmStatus && mmStatus.capabilities && mmStatus.capabilities.chat);
+          });
       }
       $('#chatSendBtn').addEventListener('click', sendChat);
       $('#chatInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') sendChat(); });
 
-      /* ---- 程序化生成预览图（按种子确定性绘制，刷新可复现） ---- */
-      function drawArt(canvas, seed, w, h) {
-        canvas.width = w; canvas.height = h;
-        var ctx = canvas.getContext && canvas.getContext('2d');
-        if (!ctx || typeof ctx.ellipse !== 'function') return;
-        var s = seed;
-        function rnd() { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }
-        var hue = Math.floor(rnd() * 360);
-        var g = ctx.createLinearGradient(0, 0, w, h);
-        g.addColorStop(0, 'hsl(' + hue + ',72%,68%)');
-        g.addColorStop(1, 'hsl(' + ((hue + 70) % 360) + ',78%,46%)');
-        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-        for (var i = 0; i < 7; i++) {
-          ctx.beginPath();
-          ctx.arc(rnd() * w, rnd() * h, 20 + rnd() * (w / 4), 0, Math.PI * 2);
-          ctx.fillStyle = 'hsla(' + Math.floor(rnd() * 360) + ',85%,' + (55 + rnd() * 30) + '%,0.5)';
-          ctx.fill();
-        }
-        /* 一只简笔猫剪影，呼应演示提示词 */
-        ctx.fillStyle = 'rgba(30,20,10,0.75)';
-        ctx.beginPath(); ctx.ellipse(w * 0.5, h * 0.66, w * 0.16, h * 0.13, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(w * 0.5, h * 0.47, w * 0.1, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(w * 0.43, h * 0.42); ctx.lineTo(w * 0.45, h * 0.3); ctx.lineTo(w * 0.49, h * 0.4); ctx.closePath(); ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(w * 0.57, h * 0.42); ctx.lineTo(w * 0.55, h * 0.3); ctx.lineTo(w * 0.51, h * 0.4); ctx.closePath(); ctx.fill();
-      }
-
-      /* ---- 任务系统（localStorage 持久化） ---- */
-      var TASK_KEY = 'dfy_mm_tasks_v1';
-      var tasks = [];
-      try { tasks = JSON.parse(localStorage.getItem(TASK_KEY) || 'null') || null; } catch (e) { tasks = null; }
-      if (!tasks) {
-        var now0 = Date.now();
-        tasks = [
-          { id: 't-demo-1', type: 'image', prompt: '橘猫坐在窗台上晒太阳，水彩风格', size: '1024x1024', count: 2, seed: 42, status: 'done', progress: 100, createdAt: now0 - 42 * 60000, cost: 8 },
-          { id: 't-demo-2', type: 'video', prompt: '城市夜景延时摄影，车流光轨', size: '6 秒 · 16:9', status: 'failed', progress: 37, createdAt: now0 - 25 * 60000, cost: 25, failReason: '生成失败：当前账号积分不足以完成渲染（需要 25，已在提交时预扣校验未通过）。充值或签到后再试。' }
-        ];
-        saveTasks();
-      }
-
-      function saveTasks() { try { localStorage.setItem(TASK_KEY, JSON.stringify(tasks)); } catch (e) {} }
-      function taskStatusBadge(t) {
-        if (t.status === 'queued') return '<span class="badge b-plain">排队中</span>';
-        if (t.status === 'running') return '<span class="badge b-info">生成中 ' + Math.floor(t.progress) + '%</span>';
-        if (t.status === 'done') return '<span class="badge b-healthy">已完成</span>';
-        return '<span class="badge b-down">失败</span>';
-      }
-      function renderTasks() {
-        var list = $('#taskList');
-        if (!tasks.length) { list.innerHTML = '<p style="color:var(--ink-2);font-size:14px;margin:6px 0">还没有任务。去上面生成一张图或一段视频，任务会出现在这里。</p>'; return; }
-        list.innerHTML = '';
-        tasks.forEach(function (t) {
-          var card = document.createElement('div');
-          card.className = 'task-card';
-          var when = new Date(t.createdAt);
-          var timeStr = when.getFullYear() + '-' + String(when.getMonth() + 1).padStart(2, '0') + '-' + String(when.getDate()).padStart(2, '0') + ' ' + String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0');
-          var head = '<div class="task-head"><span style="font-size:17px">' + (t.type === 'image' ? '🎨' : '🎬') + '</span>' +
-            '<span class="task-prompt ellipsis">' + esc(t.prompt) + '</span>' + taskStatusBadge(t) + '</div>' +
-            '<div class="task-meta">' + (t.type === 'image' ? '生图' : '生视频') + ' · ' + esc(t.size || '') + (t.count ? ' · ' + t.count + ' 张' : '') + ' · 消耗 ' + t.cost + ' 积分 · ' + timeStr + ' 提交 · 任务 ID <span class="mono">' + esc(t.id) + '</span></div>';
-          var body = '';
-          if (t.status === 'queued') body = '<div class="task-meta" style="margin-top:9px">⏳ 排队中，前面还有 ' + (t.queueAhead || 1) + ' 个任务，预计 ' + (t.type === 'image' ? '10 秒' : '1 分钟') + '后开始…</div>';
-          if (t.status === 'running') body = '<div class="task-progress"><div style="width:' + t.progress + '%"></div></div><div class="task-meta" style="margin-top:6px">' + (t.type === 'video' ? '渲染中，可以离开这一页，回来继续看进度' : '生成中，请稍候…') + '</div>';
-          if (t.status === 'failed') body = '<div class="fail-reason">❌ ' + esc(t.failReason || '生成失败，请稍后重试') + '</div>';
-          var result = document.createElement('div');
-          result.className = 'task-result';
-          if (t.status === 'done' && t.type === 'image') {
-            for (var i = 0; i < (t.count || 1); i++) {
-              (function (i) {
-                var fig = document.createElement('figure');
-                var cv = document.createElement('canvas');
-                var parts = (t.size || '1024x1024').split('x');
-                var W = parseInt(parts[0], 10) || 1024, H = parseInt(parts[1], 10) || 1024;
-                drawArt(cv, t.seed + i * 97, 360, Math.round(360 * H / W));
-                cv.style.width = '168px'; cv.style.height = 'auto'; cv.style.cursor = 'zoom-in';
-                cv.title = '点击查看大图';
-                cv.addEventListener('click', function () { previewImage(t, i); });
-                fig.appendChild(cv);
-                result.appendChild(fig);
-              })(i);
-            }
+      /* ---- 发送回复到群：仅 OneBot 真可用时启用 ---- */
+      var mmGroupBtn = document.getElementById('mmSendGroupBtn');
+      if (mmGroupBtn) mmGroupBtn.addEventListener('click', function () {
+        if (!mmLastReply) { toast('先让 MiniMax 回复一条，再发送到群', true); return; }
+        rget('/qq/groups').then(function (r) {
+          if (!r.available || !r.groups || !r.groups.length) {
+            toast('发送到群未接入：' + (r.reason || '没有可读的群列表'), true);
+            return;
           }
-          if (t.status === 'done' && t.type === 'video') {
-            var vfig = document.createElement('figure');
-            var vcv = document.createElement('canvas');
-            vcv.width = 384; vcv.height = 216; vcv.style.width = '300px'; vcv.style.height = 'auto';
-            vfig.appendChild(vcv);
-            result.appendChild(vfig);
-            animateVideoCanvas(vcv, t.seed);
-            var cap = document.createElement('div');
-            cap.className = 'task-meta';
-            cap.textContent = '🎬 视频预览（演示动画）· ' + esc(t.size || '');
-            result.appendChild(cap);
-          }
-          var actions = document.createElement('div');
-          actions.className = 'btn-row';
-          actions.style.marginTop = '12px';
-          if (t.status === 'done') {
-            var botBtn = document.createElement('button');
-            botBtn.className = 'btn small primary'; botBtn.type = 'button'; botBtn.textContent = '🤖 一键发到机器人';
-            botBtn.addEventListener('click', function () {
-              confirmModal('发到机器人？', '将把这' + (t.type === 'image' ? '组图片' : '段视频') + '通过机器人发送到群「<b>大肥鱼交流群</b>」。', '发送', function () {
-                toast('已交给机器人，正在发送到群「大肥鱼交流群」');
-              });
-            });
-            actions.appendChild(botBtn);
-          }
-          var delBtn = document.createElement('button');
-          delBtn.className = 'btn small danger'; delBtn.type = 'button'; delBtn.textContent = '删除任务';
-          delBtn.addEventListener('click', function () {
-            confirmModal('删除这个任务？', '任务记录和结果预览将被删除，此操作不可恢复。', '确认删除', function () {
-              tasks = tasks.filter(function (x) { return x.id !== t.id; });
-              saveTasks(); renderTasks();
-              toast('任务已删除');
-            }, true);
+          var opts = r.groups.map(function (g) {
+            return '<option value="' + esc(g.groupId) + '">' + esc(g.groupName) + '（' + esc(g.groupId) + '）</option>';
+          }).join('');
+          var box = openModal('<h3>发送到 QQ 群？</h3><p class="m-sub">将把最近一条 MiniMax 回复通过 OneBot 真实发送到所选群。</p>'
+            + '<label class="f-label" for="qqGroupSel">选择群</label>'
+            + '<select class="f-select" id="qqGroupSel">' + opts + '</select>'
+            + '<div class="m-actions"><button class="btn" type="button" data-m="cancel">取消</button>'
+            + '<button class="btn primary" type="button" data-m="ok">确认发送</button></div>');
+          $('[data-m="cancel"]', box).addEventListener('click', closeModal);
+          $('[data-m="ok"]', box).addEventListener('click', function () {
+            var gid = document.getElementById('qqGroupSel').value;
+            closeModal();
+            rpost('/qq/send-group', { groupId: Number(gid), message: mmLastReply })
+              .then(function () { toast('已发送到所选 QQ 群'); })
+              .catch(function (e) { toast('发送失败：' + (e && e.message ? e.message : e), true); });
           });
-          actions.appendChild(delBtn);
-          card.innerHTML = head + body;
-          if (t.status === 'done') card.appendChild(result);
-          card.appendChild(actions);
-          list.appendChild(card);
-        });
-      }
-      function previewImage(t, i) {
-        var box = openModal('<h3>图片预览</h3><p class="m-sub">' + esc(t.prompt) + ' · ' + esc(t.size) + ' · 第 ' + (i + 1) + ' 张</p><div id="pvSlot" style="text-align:center"></div>' +
-          '<div class="m-actions"><button class="btn" type="button" data-m="dl">下载图片</button><button class="btn primary" type="button" data-m="close">关闭</button></div>', true);
-        var cv = document.createElement('canvas');
-        var parts = (t.size || '1024x1024').split('x');
-        var W = parseInt(parts[0], 10) || 1024, H = parseInt(parts[1], 10) || 1024;
-        drawArt(cv, t.seed + i * 97, 720, Math.round(720 * H / W));
-        cv.style.maxWidth = '100%'; cv.style.height = 'auto'; cv.style.borderRadius = '14px';
-        $('#pvSlot', box).appendChild(cv);
-        $('[data-m="close"]', box).addEventListener('click', closeModal);
-        $('[data-m="dl"]', box).addEventListener('click', function () {
-          var a = document.createElement('a');
-          a.download = 'minimax-' + t.id + '-' + (i + 1) + '.png';
-          a.href = cv.toDataURL('image/png');
-          a.click();
-          toast('图片已开始下载');
-        });
-      }
-      var videoAnims = [];
-      function animateVideoCanvas(cv, seed) {
-        var ctx = cv.getContext('2d');
-        var start = null;
-        function frame(ts) {
-          if (!document.body.contains(cv)) return;
-          if (!start) start = ts;
-          var t = (ts - start) / 1000;
-          var g = ctx.createLinearGradient(0, 0, cv.width, cv.height);
-          g.addColorStop(0, 'hsl(' + (210 + Math.sin(t * 0.6) * 24) + ',70%,30%)');
-          g.addColorStop(1, 'hsl(' + (28 + Math.cos(t * 0.4) * 12) + ',85%,52%)');
-          ctx.fillStyle = g; ctx.fillRect(0, 0, cv.width, cv.height);
-          ctx.fillStyle = 'rgba(255,190,90,0.9)';
-          ctx.beginPath(); ctx.arc(cv.width * 0.72, cv.height * 0.62 + Math.sin(t) * 4, 26, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 2.4;
-          for (var r = 0; r < 3; r++) {
-            ctx.beginPath();
-            for (var x = 0; x <= cv.width; x += 8) {
-              var y = cv.height * (0.74 + r * 0.08) + Math.sin(x / 34 + t * 2 + r * 1.4 + seed) * 5;
-              if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            }
-            ctx.stroke();
-          }
-          ctx.fillStyle = 'rgba(255,255,255,0.92)';
-          ctx.beginPath(); ctx.arc(30, 30, 13, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#123';
-          ctx.beginPath(); ctx.moveTo(26, 23); ctx.lineTo(38, 30); ctx.lineTo(26, 37); ctx.closePath(); ctx.fill();
-          requestAnimationFrame(frame);
-        }
-        requestAnimationFrame(frame);
-      }
-
-      /* 任务进度推进：按真实时间计算，离开页面回来不丢 */
-      function tickTasks() {
-        var changed = false, now = Date.now();
-        tasks.forEach(function (t) {
-          if (t.status === 'queued' && now - t.createdAt > 2500) { t.status = 'running'; t.startedAt = now; changed = true; }
-          if (t.status === 'running') {
-            var dur = t.type === 'image' ? 9000 : 55000;
-            var p = Math.min(((now - (t.startedAt || t.createdAt)) / dur) * 100, 100);
-            if (Math.abs(p - t.progress) > 0.5) { t.progress = Math.round(p * 10) / 10; changed = true; }
-            if (p >= 100) { t.status = 'done'; t.progress = 100; changed = true; toast((t.type === 'image' ? '生图' : '生视频') + '任务已完成：' + t.prompt.slice(0, 18) + '…'); }
-          }
-        });
-        if (changed) { saveTasks(); renderTasks(); }
-      }
-      setInterval(function(){ try { tickTasks(); } catch(e){} }, 1200);
-      try { renderTasks(); } catch (e) { console.warn('renderTasks:', e); }
-      try { tickTasks(); } catch (e) {}
-
-      $('#clearDoneBtn').addEventListener('click', function () {
-        var doneCount = tasks.filter(function (t) { return t.status === 'done' || t.status === 'failed'; }).length;
-        if (!doneCount) { toast('没有已结束的任务可清理'); return; }
-        confirmModal('清理已结束任务？', '将删除 <b>' + doneCount + '</b> 条已完成 / 已失败的任务记录，进行中的任务会保留。', '确认清理', function () {
-          tasks = tasks.filter(function (t) { return t.status === 'queued' || t.status === 'running'; });
-          saveTasks(); renderTasks();
-          toast('已清理 ' + doneCount + ' 条任务记录');
-        }, true);
+        }).catch(function (e) { toast('群列表读取失败：' + (e && e.message ? e.message : e), true); });
       });
-
-      /* ---- 生图 ---- */
-      function syncImgCost() {
-        var c = parseInt($('#imgCount').value, 10);
-        $('#imgCostCount').textContent = c + ' 张';
-        $('#imgCostTotal').textContent = (c * 4) + ' 积分';
-      }
-      $('#imgCount').addEventListener('change', syncImgCost);
-      syncImgCost();
-      $('#genImageBtn').addEventListener('click', function () {
-        var prompt = $('#imgPrompt').value.trim();
-        if (!prompt) { toast('先写一句画面描述', true); return; }
-        var count = parseInt($('#imgCount').value, 10), size = $('#imgSize').value;
-        confirmModal('生成占位示意图？',
-          '<b style="color:#f5a524">这不是真实 AI 生图。</b>MiniMax 开放平台余额为 0，接口返回 insufficient balance，所以这里只会画一张随机的占位图。<br>描述：' + esc(prompt) + '<br>尺寸：' + esc(size) + '。',
-          '我知道了，生成占位图', function () {
-            tasks.unshift({ id: 'img-' + Date.now().toString(36), type: 'image', prompt: prompt, size: size, count: count, seed: Math.floor(Math.random() * 100000) + 7, status: 'queued', progress: 0, queueAhead: 1, createdAt: Date.now(), cost: count * 4 });
-            saveTasks(); renderTasks();
-            toast('生图任务已提交，可在下方任务列表看进度');
-            document.getElementById('taskList').scrollIntoView({ behavior: 'smooth', block: 'start' });
-          });
-      });
-
-      /* ---- 生视频（含套餐门槛友好提示） ---- */
-      $('#genVideoBtn').addEventListener('click', function () {
-        var prompt = $('#vidPrompt').value.trim();
-        if (!prompt) { toast('先写一句视频描述', true); return; }
-        if ($('#vidModel').value === 'flagship') {
-          $('#vidGateSlot').innerHTML = '<div class="gate-note">🙂 <span><b>你的套餐暂时用不了旗舰版视频模型。</b><br>当前是「标准套餐」，Hailuo 2.3 旗舰版需要「专业套餐」才能调用。这不是系统故障，也不用重试 —— 可以改用上面的<b>标准版</b>继续生成，或者升级套餐后再来试。</span></div>';
-          toast('当前套餐不支持旗舰版视频模型，已给出说明', true);
-          return;
-        }
-        $('#vidGateSlot').innerHTML = '';
-        var dur = $('#vidDuration').value;
-        confirmModal('生成占位示意？',
-          '<b style="color:#f5a524">这不是真实 AI 生视频。</b>MiniMax 开放平台余额为 0，无法真正调用。这里只会记录一个占位任务。<br>描述：' + esc(prompt) + '<br>规格：' + esc(dur) + '。',
-          '我知道了，生成占位任务', function () {
-            tasks.unshift({ id: 'vid-' + Date.now().toString(36), type: 'video', prompt: prompt, size: dur, seed: Math.floor(Math.random() * 100000) + 7, status: 'queued', progress: 0, queueAhead: 2, createdAt: Date.now(), cost: 25 });
-            saveTasks(); renderTasks();
-            toast('生视频任务已提交，进度会保存在本机，离开再回来不丢');
-            document.getElementById('taskList').scrollIntoView({ behavior: 'smooth', block: 'start' });
-          });
-      });
-    
 
       /* ================= 模型目录（真实数据）================= */
       function mapModels(st) {
@@ -2171,67 +2170,113 @@
       }
 
       /* ================= 额度（真实数据）================= */
-      function buildQuotas(st, raw) {
+      function buildQuotas(st, raw, mm, ca, mmQuota) {
         var list = [];
         var provs = st.providers || [];
+        mm = mm || []; ca = ca || [];
 
-        /* MiniMax：积分余额 */
-        var mmAcc = (raw && raw.minimax) || [];
-        if (mmAcc.length) {
-          var mmCredit = mmAcc.map(function(a){ return Number(a.credit); }).filter(function(n){return !isNaN(n)&&n>0;});
-          var sum = mmCredit.reduce(function(a,b){return a+b;}, 0);
-          list.push({
-            name: 'MiniMax', pct: 0,
-            left: sum ? ('还剩 ' + sum.toLocaleString('zh-CN') + ' 积分') : '额度未知',
-            hint: '永不过期', hintCls: 'never',
-            note: '签到积分永久累积 · 每天 +400'
-          });
+        /* MiniMax：实时余额（/api/provider/quota），无总额口径故不画进度条 */
+        if (mm.length || mmQuota) {
+          var q = mmQuota || {};
+          var acc = mm[0] || {};
+          if (q.ok && q.credit != null) {
+            list.push({
+              name: 'MiniMax', pct: null,
+              left: '还剩 ' + fmtCredit(q.credit) + ' 积分',
+              badge: '余额实时查询', badgeCls: 'never',
+              note: mm.length + ' 个账号（启用 ' + mm.filter(function (a) { return a.enabled !== false; }).length + '）'
+                + ' · 免费/签到 ' + fmtCredit(q.creditFree || 0) + ' · 购买 ' + fmtCredit(q.creditPurchased || 0)
+                + ' · ' + (q.hasTokenPlan ? ('Token Plan ' + (q.planTier || '已开通')) : 'Token Plan 未开通')
+                + ' · 无总额口径，不画用量条'
+            });
+          } else {
+            var bal = String(acc.lastRefreshMsg || acc.lastCheckinMsg || '').match(/余额\s*([\d.]+)/);
+            list.push({
+              name: 'MiniMax', pct: null,
+              left: bal ? ('还剩 ' + fmtCredit(Number(bal[1])) + ' 积分（最近记录）') : (mm.length + ' 个账号'),
+              badge: '实时余额未取到', badgeCls: '',
+              note: (q.error ? '实时查询失败：' + q.error + ' · ' : '')
+                + (acc.lastCheckinMsg ? '最近签到：' + acc.lastCheckinMsg : '无签到记录')
+            });
+          }
         }
 
-        /* 每个 WorkBuddy 站点 */
+        /* WorkBuddy：creditDetail 有 remain/used 时算真实已用占比，否则只报账号状态 */
         ['cn-cli', 'intl-work'].forEach(function (site) {
           var arr = (raw && raw[site]) || [];
           if (!arr.length) return;
-          var used = arr.filter(function(a){ return a.exhaustedAt || (a.cooldownUntil||0) > Date.now(); }).length;
-          var pct = Math.round(used / arr.length * 100);
-          var credits = arr.map(function(a){ return Number(a.credit); }).filter(function(n){return !isNaN(n)&&n>0;});
-          var sum = credits.reduce(function(a,b){return a+b;}, 0);
-          list.push({
-            name: site === 'cn-cli' ? 'WorkBuddy 国内版' : 'WorkBuddy 国际版',
-            pct: pct,
-            left: sum ? ('还剩 ' + sum.toLocaleString('zh-CN') + ' 积分') : (arr.length + ' 个账号'),
-            hint: site === 'cn-cli' ? '国内版' : '国际版',
-            hintCls: '',
-            note: '启用 ' + arr.filter(function(a){return a.enabled!==false;}).length + ' / ' + arr.length
-                  + (used ? ' · ' + used + ' 个受限' : '')
+          var enabled = arr.filter(function (a) { return a.enabled !== false; }).length;
+          var limited = arr.filter(function (a) { return a.exhaustedAt || (a.cooldownUntil || 0) > Date.now(); }).length;
+          var remain = 0, used = 0, hasDetail = false, hasCredit = false, creditSum = 0;
+          arr.forEach(function (a) {
+            if (typeof a.credit === 'number') { hasCredit = true; creditSum += a.credit; }
+            (a.creditDetail || []).forEach(function (d) {
+              if (typeof d.remain === 'number' || typeof d.used === 'number') {
+                hasDetail = true;
+                remain += Number(d.remain) || 0;
+                used += Number(d.used) || 0;
+              }
+            });
           });
+          var name = site === 'cn-cli' ? 'WorkBuddy 国内版' : 'WorkBuddy 国际版';
+          if (hasDetail && (remain + used) > 0) {
+            list.push({
+              name: name,
+              pct: Math.round(used / (remain + used) * 1000) / 10,
+              left: '还剩 ' + fmtCredit(remain) + ' 积分',
+              badge: '已用 ' + (Math.round(used / (remain + used) * 1000) / 10) + '%',
+              note: '真实用量：已用 ' + fmtCredit(used) + ' / 总额 ' + fmtCredit(remain + used)
+                + ' · ' + arr.length + ' 个账号（启用 ' + enabled + (limited ? ' · 受限 ' + limited : '') + '）'
+            });
+          } else if (hasCredit) {
+            list.push({
+              name: name, pct: null,
+              left: '还剩 ' + fmtCredit(creditSum) + ' 积分',
+              badge: '余额实时查询', badgeCls: 'never',
+              note: arr.length + ' 个账号（启用 ' + enabled + (limited ? ' · 受限 ' + limited : '') + '）· 无已用/总额明细，不画用量条'
+            });
+          } else {
+            list.push({
+              name: name, pct: null,
+              left: arr.length + ' 个账号（启用 ' + enabled + '）',
+              badge: '无额度数据',
+              note: '积分未取到（账号停用/未登录或上游未返回）'
+                + (limited ? ' · 受限 ' + limited + ' 个' : '')
+                + ' · 不以受限占比冒充用量'
+            });
+          }
         });
 
-        /* CodeArts：积分会过期，要特别标出 */
-        var caAcc = (raw && raw.codearts) || [];
-        if (caAcc.length) {
+        /* CodeArts：无余额查询接口，只报账号状态与最近签到 */
+        if (ca.length) {
+          var caEnabled = ca.filter(function (a) { return a.enabled !== false; }).length;
+          var needRelogin = ca.filter(function (a) { return a.disabledReason; }).length;
+          var lastMsgs = ca.map(function (a) {
+            return (a.userName || a.label || a.id) + '：' + (a.lastCheckinMsg || '无签到记录')
+              + (a.disabledReason ? '（' + a.disabledReason + '）' : '');
+          }).join(' · ');
           list.push({
-            name: 'CodeArts', pct: 90,
-            left: '积分会过期',
-            hint: '明天到期', hintCls: 'soon',
-            note: '每天签到 +100，仅当天有效 · 未签到即清零'
+            name: 'CodeArts', pct: null,
+            left: ca.length + ' 个账号（启用 ' + caEnabled + '）',
+            badge: needRelogin ? (needRelogin + ' 个需重新登录') : '无余额接口',
+            badgeCls: needRelogin ? 'soon' : '',
+            note: '无余额查询接口，不估算剩余额度 · 最近签到 ' + lastMsgs
           });
         }
 
-        /* 其余按供应商列出 */
+        /* 其余供应商：未接入额度查询时只报状态，不画假进度条 */
         provs.forEach(function (p) {
-          if (['wb-cn', 'minimax', 'codearts'].indexOf(p.id) >= 0) return;
-          var cfg = (p.key ? '密钥已配置' : '密钥未配置');
+          if (['wb-cn', 'wb-intl', 'minimax', 'codearts'].indexOf(p.id) >= 0) return;
           list.push({
-            name: p.label || p.id, pct: 0,
-            left: cfg, hint: p.api === 'anthropic' ? 'Anthropic' : 'OpenAI', hintCls: '',
-            note: (p.models || []).length + ' 个模型 · ' + (p.base || '')
+            name: p.label || p.id, pct: null,
+            left: (p.enabled === false ? '已停用' : '启用中') + ' · ' + (p.key ? '密钥已配置' : '密钥未配置'),
+            badge: '额度未查询',
+            note: (p.models || []).length + ' 个模型 · ' + (p.base || '') + ' · 额度面板未接入该供应商余额查询'
           });
         });
 
         return list;
       }
-
 
 
       /* ================= 签到状态 ================= */
@@ -2392,7 +2437,7 @@
               status: status,
               enabled: a.enabled !== false,
               keySet: !!a.hasRefresh,
-              quota: a.credit != null ? String(a.credit) : '—',
+              quota: a.credit != null ? (fmtCredit(a.credit) + ' 积分') : '无数据（未取到积分）',
               extra: (a.exhaustedAt ? '额度耗尽 · ' : '') +
                      (cooling ? '冷却中 · ' : '') +
                      (a.failCount ? '失败 ' + a.failCount + ' 次 · ' : '') +
@@ -2407,13 +2452,15 @@
       /* 三类账号分开取：WorkBuddy 走 /accounts，MiniMax / CodeArts 各走自己的 */
       function loadAccounts() {
         return Promise.all([
-          rget('/accounts').catch(function(){ return {}; }),
+          rget('/accounts?credit=1').catch(function(){ return {}; }),
           rget('/account/mm-list').catch(function(){ return { accounts: [] }; }),
           rget('/account/ca-list').catch(function(){ return { accounts: [] }; }),
+          rpost('/provider/quota', { id: 'minimax' }).catch(function(){ return null; }),
         ]).then(function (r) {
           var wbRaw = r[0] || {};
           var mm = (r[1] && r[1].accounts) || [];
           var ca = (r[2] && r[2].accounts) || [];
+          var mmQuota = r[3] || null;
 
           var list = mapAccounts(wbRaw);
 
@@ -2429,7 +2476,11 @@
               enabled: a.enabled !== false,
               checkinEnabled: a.checkinEnabled !== false,
               keySet: a.hasAccessToken,
-              quota: (a.lastCheckinMsg || '').match(/余额\s*([\d.]+)/)?.[1] || '—',
+              quota: (mmQuota && mmQuota.ok && mmQuota.credit != null && mm.length === 1)
+                ? (fmtCredit(mmQuota.credit) + ' 积分（实时）')
+                : ((String(a.lastRefreshMsg || a.lastCheckinMsg || '').match(/余额\s*([\d.]+)/) || [])[1]
+                    ? (fmtCredit(Number(String(a.lastRefreshMsg || a.lastCheckinMsg).match(/余额\s*([\d.]+)/)[1])) + ' 积分（最近记录）')
+                    : '无数据'),
               extra: (a.lastCheckinMsg || '') ||
                      (a.expiresAt ? '凭证至 ' + new Date(a.expiresAt).toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : ''),
               _kind: 'minimax',
@@ -2448,7 +2499,9 @@
               enabled: a.enabled !== false,
               checkinEnabled: a.checkinEnabled !== false,
               keySet: a.hasToken,
-              quota: a.label || '—',
+              quota: (String(a.lastCheckinMsg || '').match(/\+\s*([\d.]+)\s*积分/)
+                ? ('最近签到 +' + String(a.lastCheckinMsg).match(/\+\s*([\d.]+)\s*积分/)[1] + ' 积分 · 无余额数据')
+                : '无余额数据'),
               extra: (a.lastCheckinMsg || '') + (a.disabledReason ? ' · ' + a.disabledReason : ''),
               _kind: 'codearts',
               _raw: a,
@@ -2456,40 +2509,11 @@
           });
 
           accounts = list;
-          quotas = buildQuotas(RS || {}, wbRaw);
+          quotas = buildQuotas(RS || {}, wbRaw, mm, ca, mmQuota);
           renderAccounts();
           renderQuotaList();
           return wbRaw;
         });
-      }
-
-      /* 额度面板：按站点汇总 */
-      function renderQuota(raw) {
-        var el = document.getElementById('quotaList');
-        if (!el) return;
-        raw = raw || {};
-        var rows = [];
-        Object.keys(raw).forEach(function (site) {
-          if (site === '_meta') return;
-          var arr = raw[site] || [];
-          if (!arr.length) return;
-          var enabled = arr.filter(function (a) { return a.enabled !== false; }).length;
-          var cooling = arr.filter(function (a) { return (a.cooldownUntil || 0) > Date.now(); }).length;
-          var exhausted = arr.filter(function (a) { return !!a.exhaustedAt; }).length;
-          var credits = arr.map(function (a) { return Number(a.credit); }).filter(function (n) { return !isNaN(n) && n > 0; });
-          var creditTxt = credits.length ? credits.reduce(function (a,b){return a+b;}, 0).toLocaleString('zh-CN') : '—';
-          var gname = (ACCOUNT_GROUPS.find(function(g){return g.id===site;}) || {}).name || site;
-          rows.push('<div class="row-card"><div class="row-main">'
-            + '<div class="row-title">' + esc(gname)
-            + ' <span class="badge b-info b-plain">' + arr.length + ' 个账号</span>'
-            + (exhausted ? ' <span class="badge b-down">耗尽 ' + exhausted + '</span>' : '')
-            + '</div>'
-            + '<div class="row-sub"><span>启用 <b>' + enabled + '</b></span>'
-            + '<span>冷却 <b>' + cooling + '</b></span>'
-            + '<span>额度合计 <b class="mono">' + creditTxt + '</b></span></div>'
-            + '</div></div>');
-        });
-        el.innerHTML = rows.join('') || '<div class="row-card"><div class="row-main"><div class="row-sub">暂无账号</div></div></div>';
       }
 
       /* 看图模型下拉：按真实供应商填充 */
@@ -2523,13 +2547,13 @@
         if (booted[name]) return;
         booted[name] = 1;
         try {
-          if (name === 'overview') { renderOverviewChain(); renderChainSummary(); }
+          if (name === 'overview') { renderOverviewStats(); renderOverviewChain(); renderChainSummary(); }
           else if (name === 'chain') { renderChain(); renderChainSummary(); }
           else if (name === 'providers') renderProviders();
           else if (name === 'models') renderModels();
-          else if (name === 'accounts') { renderAccounts(); renderQuota(); }
+          else if (name === 'accounts') { renderAccounts(); renderQuotaList(); }
           else if (name === 'access') { /* 静态，无需渲染 */ }
-          else if (name === 'minimax') { renderTasks(); syncImgCost(); }
+          else if (name === 'minimax') { loadMmStatus().catch(function () {}); }
         } catch (e) { console.warn('render ' + name + ':', e); }
       }
 
@@ -2545,7 +2569,9 @@
           if (typeof bindChainEvents === 'function') {
             try { bindChainEvents(); } catch (e) { console.warn('bindChainEvents:', e); }
           }
-          syncImgCost();
+          probeGateway();
+          setInterval(probeGateway, 30000);
+          loadMmStatus().catch(function () {});
           loadAccounts().catch(function(e){ console.warn('accounts:', e); });
           bindCheckinControls();
           loadCheckin().catch(function(e){ console.warn('checkin:', e); });

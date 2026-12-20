@@ -408,7 +408,7 @@ function checkSession(req) {
 }
 
 let _loginTpl = null;
-function loginPage(err) {
+function loginPage(err, host) {
   if (_loginTpl === null) {
     try {
       _loginTpl = fs.readFileSync('/root/dashboard/tpl/login.html', 'utf8');
@@ -418,6 +418,9 @@ function loginPage(err) {
     }
   }
   let html = _loginTpl;
+  if (String(host || '').toLowerCase().startsWith('2fa.')) {
+    html = html.replace('<title>登录 · 大肥鱼控制台</title>', '<title>登录 · 2FA 验证器</title>');
+  }
   if (err) {
     html = html.replace(
       '<div class="error" id="errorBox" role="alert" aria-live="polite">',
@@ -460,14 +463,14 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(loginPage('用户名或密码错误'));
+    return res.end(loginPage('用户名或密码错误', req.headers.host));
   }
 
   // 鉴权前置（2026-12-13 batch2）：除 POST /login 外全部需 dfy_session，
   // 含 /go/vnc、/proxy、/ab 反代，避免未登录拿到 VNC 密码或直达 AstrBot 面板。
   if (!checkSession(req)) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(loginPage(''));
+    return res.end(loginPage('', req.headers.host));
   }
 
   // ===== 登录后跳转（便捷入口，鉴权已前置）=====
@@ -573,6 +576,41 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('proxy 反代失败: ' + String(e).slice(0, 100));
+    }
+  }
+
+
+  // ===== 2FA 验证器反代（/2fa/* -> :8099，登录鉴权已前置）=====
+  // 2fa 子域名（Cloudflare 隧道）根路径与 /api/2fa/* 也映射到这里
+  const is2faHost = String(req.headers.host || "").toLowerCase().startsWith("2fa.");
+  if (p === "/2fa" || p.startsWith("/2fa/") || (is2faHost && (p === "/" || p.startsWith("/api/2fa/")))) {
+    let rest = p.startsWith("/2fa") ? (p.slice(4) || "/") : p;
+    rest += url.search || "";
+    try {
+      const up = await fetch("http://127.0.0.1:8099" + rest, {
+        method: req.method,
+        headers: {
+          "Host": "127.0.0.1:8099",
+          "Accept": req.headers.accept || "*/*",
+          "Content-Type": req.headers["content-type"] || "application/json",
+          "X-2FA-Auth": "ok",
+        },
+        body: ["POST","PUT","PATCH","DELETE"].includes(req.method) ? await (async () => {
+          let b = ""; for await (const c of req) b += c; return b;
+        })() : undefined,
+        signal: AbortSignal.timeout(30000),
+      });
+      res.writeHead(up.status, {
+        "Content-Type": up.headers.get("content-type") || "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+      });
+      return res.end(Buffer.from(await up.arrayBuffer()));
+    } catch (e) {
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end("2FA 反代失败: " + String(e).slice(0, 200));
     }
   }
 

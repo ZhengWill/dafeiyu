@@ -291,6 +291,11 @@
   .quick .arr{margin-left:auto; color:var(--text-3)}
   footer{margin-top:18px; text-align:center; color:var(--text-3); font-size:12px}
   footer .mono{font-family:var(--mono)}
+  .site-nav{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:22px auto 4px;padding:0 12px;position:relative;z-index:1}
+  .site-nav a{color:var(--text-3);text-decoration:none;font-size:12.5px;padding:6px 13px;border:1px solid var(--border);border-radius:999px;background:var(--card);transition:color .2s,border-color .2s}
+  .site-nav a:hover{color:var(--text)}
+  .site-nav a.on{color:var(--accent);border-color:var(--accent);font-weight:600}
+
 
   /* ---------- 响应式 ---------- */
   @media (max-width:1100px){
@@ -398,6 +403,11 @@
       <a class="card" href="/relay/">
         <span class="q-ico" aria-hidden="true">🔀</span>
         <span><b>中转站网关</b><small>模型账号池与调用统计 · :8790</small></span>
+        <span class="arr" aria-hidden="true">→</span>
+      </a>
+      <a class="card" href="/2fa/">
+        <span class="q-ico" aria-hidden="true">🔐</span>
+        <span><b>2FA 验证器</b><small>TOTP 验证码 · 登录后可用</small></span>
         <span class="arr" aria-hidden="true">→</span>
       </a>
       <a class="card" href="/go/vnc" target="_blank" rel="noopener">
@@ -524,6 +534,12 @@
   <footer>
     大肥鱼控制台 · 真实数据，约每 5 秒自动刷新一次（账号池约 60 秒、群数约 120 秒缓存） · 上次刷新 <span class="mono num" id="lastRefresh">—</span>
   </footer>
+  <nav class="site-nav" aria-label="站点导航">
+    <a href="https://bot.haotianwill.us.ci/" class="on" aria-current="page">主控制台</a>
+    <a href="https://bot.haotianwill.us.ci/relay/">中转站</a>
+    <a href="https://2fa.haotianwill.us.ci/">2FA 验证器</a>
+    <a href="https://8.163.104.234:6185">AstrBot 面板</a>
+  </nav>
 </div>
 
 <script>

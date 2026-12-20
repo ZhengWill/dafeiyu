@@ -426,6 +426,11 @@
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
       }
+
+  .site-nav{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:22px auto 4px;padding:0 12px;position:relative;z-index:1}
+  .site-nav a{color:var(--ink-3);text-decoration:none;font-size:12.5px;padding:6px 13px;border:1px solid var(--line);border-radius:999px;background:var(--card);transition:color .2s,border-color .2s}
+  .site-nav a:hover{color:var(--ink)}
+  .site-nav a.on{color:var(--accent);border-color:var(--accent);font-weight:600}
     </style>
   </head>
   <body>
@@ -785,6 +790,12 @@
           <div id="taskList" style="margin-top:14px"><p style="color:var(--ink-2);font-size:14px;margin:6px 0">暂无真实任务（生图 / 生视频未开通）。</p></div>
         </div>
       </section>
+      <nav class="site-nav" aria-label="站点导航">
+        <a href="https://bot.haotianwill.us.ci/">主控制台</a>
+        <a href="https://bot.haotianwill.us.ci/relay/" class="on" aria-current="page">中转站</a>
+        <a href="https://2fa.haotianwill.us.ci/">2FA 验证器</a>
+        <a href="https://8.163.104.234:6185">AstrBot 面板</a>
+      </nav>
     </div>
 
     <!-- 弹窗根 -->

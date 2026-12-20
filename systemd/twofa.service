@@ -1,0 +1,18 @@
+[Unit]
+Description=TOTP 2FA service (localhost only)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/twofa/twofa-service.py
+Restart=always
+RestartSec=3
+User=root
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=/var/lib/twofa
+
+[Install]
+WantedBy=multi-user.target

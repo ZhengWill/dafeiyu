@@ -360,6 +360,11 @@
     position: relative; z-index: 1; text-align: center;
     padding: 0 18px 22px; font-size: 12px; color: var(--text-3);
   }
+
+  .site-nav{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:2px auto 20px;padding:0 12px;position:relative;z-index:1}
+  .site-nav a{color:var(--text-3);text-decoration:none;font-size:12.5px;padding:6px 13px;border:1px solid var(--seg-border);border-radius:999px;background:var(--seg-bg);transition:color .2s,border-color .2s}
+  .site-nav a:hover{color:var(--text)}
+  .site-nav a.on{color:var(--accent, #3b76f6);border-color:var(--accent, #3b76f6);font-weight:600}
   .foot .dot {
     display: inline-block; width: 6px; height: 6px; border-radius: 50%;
     background: var(--success); margin-right: 6px; vertical-align: 1px;
@@ -398,8 +403,8 @@
         </svg>
       </div>
       <div>
-        <div class="brand-name">大肥鱼控制台</div>
-        <div class="brand-sub">QQ 机器人 · 云服务器运维</div>
+        <div class="brand-name" id="brandName">大肥鱼控制台</div>
+        <div class="brand-sub" id="brandSub">QQ 机器人 · 云服务器运维</div>
       </div>
     </div>
 
@@ -431,7 +436,7 @@
             </svg>
           </div>
           <h1 id="loginTitle">欢迎回来</h1>
-          <p>登录大肥鱼控制台，继续盯着那台<br />跑 QQ 机器人的云服务器。</p>
+          <p id="loginDesc">登录大肥鱼控制台，继续盯着那台<br />跑 QQ 机器人的云服务器。</p>
         </div>
 
         <form id="loginForm" method="post" action="/login" novalidate>
@@ -471,16 +476,40 @@
 
         
 
-        <div class="card-foot">单人自用控制台 · 无需注册</div>
+        <div class="card-foot" id="cardFoot">单人自用控制台 · 无需注册</div>
       </section>
     </div>
   </main>
 
-  <footer class="foot"><span class="dot" aria-hidden="true"></span>大肥鱼控制台 · 登录后进入主控制台</footer>
+  <footer class="foot"><span class="dot" aria-hidden="true"></span><span id="footText">大肥鱼控制台 · 登录后进入主控制台</span></footer>
+  <nav class="site-nav" aria-label="站点导航">
+    <a href="https://bot.haotianwill.us.ci/">主控制台</a>
+    <a href="https://bot.haotianwill.us.ci/relay/">中转站</a>
+    <a href="https://2fa.haotianwill.us.ci/">2FA 验证器</a>
+    <a href="https://8.163.104.234:6185">AstrBot 面板</a>
+  </nav>
 
 <script>
 (function () {
   'use strict';
+
+  /* 2FA 子域名入口：登录页换成 2FA 验证器语境 */
+  if (location.hostname.indexOf('2fa.') === 0) {
+    document.title = '登录 · 2FA 验证器';
+    document.getElementById('brandName').textContent = '2FA 验证器';
+    document.getElementById('brandSub').textContent = '两步验证 · 动态验证码';
+    document.getElementById('loginDesc').innerHTML = '登录后查看你的<br />两步验证动态验证码。';
+    document.getElementById('cardFoot').textContent = '单人自用 · 密钥加密存储';
+    document.getElementById('footText').textContent = '2FA 验证器 · 登录后查看验证码';
+    var navLinks = document.querySelectorAll('.site-nav a');
+    for (var i = 0; i < navLinks.length; i++) {
+      if (navLinks[i].getAttribute('href').indexOf('2fa.') > -1) {
+        navLinks[i].classList.add('on');
+        navLinks[i].setAttribute('aria-current', 'page');
+      }
+    }
+  }
+
 
   /* ================= 主题：三态切换 ================= */
   var root = document.documentElement;

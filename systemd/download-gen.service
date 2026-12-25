@@ -1,0 +1,15 @@
+[Unit]
+Description=大肥鱼下载服务数据刷新 (gen-clients-json)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/dafeiyu/download
+ExecStart=/usr/bin/python3 /opt/dafeiyu/download/gen-clients-json.py
+TimeoutStartSec=600
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/dafeiyu/download

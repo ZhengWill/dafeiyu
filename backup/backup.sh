@@ -78,6 +78,27 @@ copy_into /root/twofa/twofa-service.py     code/twofa/twofa-service.py
 copy_into /root/twofa/index.html           code/twofa/index.html
 copy_into /etc/systemd/system/twofa.service code/systemd-system/twofa.service
 
+# 下载服务（2026-12-20 迁入杭州；代码进 code，env/clients 进 secrets）
+copy_into /opt/dafeiyu/download/server.py          code/download/server.py
+copy_into /opt/dafeiyu/download/gen-clients-json.py code/download/gen-clients-json.py
+copy_into /opt/dafeiyu/download/index.html         code/download/index.html
+copy_into /opt/dafeiyu/download/README.md          code/download/README.md
+copy_into /opt/dafeiyu/download/download.env.example code/download/download.env.example
+copy_into /etc/systemd/system/download.service     code/systemd-system/download.service
+copy_into /etc/systemd/system/download-gen.service code/systemd-system/download-gen.service
+copy_into /etc/systemd/system/download-gen.timer   code/systemd-system/download-gen.timer
+
+# 容器网桥别名（2026-12-20 修复 AstrBot->relay；缺了机器人不回复）
+copy_into /etc/systemd/system/dfy-bridge-alias.service code/systemd-system/dfy-bridge-alias.service
+copy_into /usr/local/bin/dfy-bridge-alias.sh          code/dfy-bridge-alias.sh
+
+# 其他自定义配置（2026-12-25 diff 主机现状补齐）
+copy_into /etc/nginx/conf.d/astrbot-6185.conf      code/nginx/astrbot-6185.conf
+copy_into /etc/systemd/system/cloudflared.service  code/systemd-system/cloudflared.service
+copy_into /root/snowluma/supervisord.conf          code/snowluma/supervisord.conf
+copy_into /root/dashboard/package.json             code/dashboard/package.json
+copy_into /root/dashboard/scripts_count_groups.py  code/dashboard/scripts_count_groups.py
+
 # WorkBuddy 代理（代码；auth.*.pool.json 归 secrets）
 copy_into /root/bot/workbuddy-openai-proxy/src      code/workbuddy-proxy/src
 copy_into /root/bot/workbuddy-openai-proxy/server.mjs code/workbuddy-proxy/server.mjs
@@ -133,6 +154,11 @@ copy_into /root/certs/astrbot.crt                               secrets/certs/as
 copy_into /root/certs/astrbot.key                               secrets/certs/astrbot.key
 copy_into /var/lib/twofa/vault.json                            secrets/twofa/vault.json
 copy_into /etc/twofa.key                                       secrets/twofa/twofa.key
+copy_into /root/.config/dafeiyu/session-secret                 secrets/session-secret
+copy_into /opt/dafeiyu/download/download.env                   secrets/download.env
+copy_into /opt/dafeiyu/download/clients.json                   secrets/download-clients.json
+copy_into /etc/cloudflared/token                               secrets/cloudflared-token
+copy_into /root/relay/relay-state.json                         secrets/relay-state.json
 
 # 账号池逐个
 for f in /root/bot/workbuddy-openai-proxy/auth.*.pool.json; do
@@ -156,7 +182,7 @@ src.backup(dst)
 dst.close(); src.close()
 PYEOF
 then
-  if zstd -19 -q -f -o "$WORK/secrets/astrbot/data_v4.db.zst" "$WORK/secrets/astrbot/data_v4.db.tmp"; then
+  if zstd -19 --long=31 -q -f -o "$WORK/secrets/astrbot/data_v4.db.zst" "$WORK/secrets/astrbot/data_v4.db.tmp"; then
     rm -f "$WORK/secrets/astrbot/data_v4.db.tmp"
     say "  ✓ secrets/astrbot/data_v4.db.zst ($(du -h "$WORK/secrets/astrbot/data_v4.db.zst" | cut -f1))"
   else

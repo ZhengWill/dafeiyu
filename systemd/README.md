@@ -37,6 +37,7 @@ loginctl enable-linger $USER
 | `conn-guard.service` | 连接守卫：WS 断了只重启 Bot，不动协议端 | docker |
 | `auto-accept.service` | 自动通过好友/邀请（独立进程版，历史方案） | docker |
 | `model-failover.service` | 自动降级 v6（中转站前身，历史方案） | — |
+| `codearts-proxy.service` | CodeArts 多账号签名代理（供 relay 使用） | — |
 
 ### 定时任务（timer + oneshot service）
 
@@ -46,6 +47,19 @@ loginctl enable-linger $USER
 | `minimax-refresh.timer` | 每 3 小时（00/03/06/... 的 :15） | OAuth 续期 |
 | `minimax-checkin.timer` | 每天 08:30 + 随机 0~90 分 | 每日签到 |
 | `workbuddy-checkin.timer` | 每天 08:00 + 随机 0~120 分 | WorkBuddy 签到 |
+| `codearts-checkin.timer` | 每天 08:40 + 随机 0~90 分 | CodeArts 签到 |
+| `codearts-refresh.timer` | 每 20 分钟 | CodeArts token 续期（DPoP） |
+
+### 系统级单元（`/etc/systemd/system/`）
+
+| 单元 | 作用 |
+|---|---|
+| `twofa.service` | 2FA 验证器服务，只听 127.0.0.1:8099 |
+| `download.service` | 下载服务，只听 127.0.0.1:8100，由 dashboard 反代 `/download/` |
+| `download-gen.service/timer` | 定时抓取 release 刷新下载条目 `clients.json` |
+| `cloudflared.service` | Cloudflare Tunnel（token 来自 `/etc/cloudflared/token`，600） |
+| `dfy-bridge-alias.service` | 给容器网桥补 `172.17.0.1` 别名，修复 AstrBot → relay 互通 |
+| `backup/dfy-bridge-alias.sh` | 上一条调用的脚本 |
 
 ### 第三方项目的单元（仅供参考）
 

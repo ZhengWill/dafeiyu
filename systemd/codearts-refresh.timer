@@ -1,0 +1,11 @@
+[Unit]
+Description=CodeArts token refresh timer
+
+[Timer]
+# token 生命周期约 105 分钟。每 20 分钟检查一次、阈值 95 分钟，
+# 等价于「几乎每次跑都会续」，让服务器尽量抢先续期。
+OnCalendar=*:00/20:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

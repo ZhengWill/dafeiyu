@@ -186,6 +186,13 @@ const STORE = '/root/relay/codearts-accounts.json';
 const store = JSON.parse(fs.readFileSync(STORE, 'utf8'));
 const MODE = process.argv[2] || 'all';   // all | refresh | checkin
 
+// 签到日志按「[YYYY/MM/DD HH:MM:SS] ✅/❌」格式输出，relay 面板的
+// checkin/status 按这个格式统计当天成功/失败次数（与 WorkBuddy/MiniMax 一致）。
+function stamp() {
+  const d = new Date(), p = (n) => String(n).padStart(2, '0');
+  return `[${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}] `;
+}
+
 // 提前多久续期（分钟）。token 实际寿命约 105 分钟，默认 95 表示「每次跑都续」，
 // 目的是让服务器尽量抢先，避免和桌面端抢同一个一次性 refresh_token。
 const REFRESH_BEFORE_MIN = Number(process.env.CA_REFRESH_BEFORE_MIN || 95);
@@ -232,11 +239,11 @@ for (const [id, acc] of Object.entries(store.accounts)) {
       store.accounts[id].lastCheckinOk = r.ok;
       store.accounts[id].lastCheckinMsg = r.msg || '';
       changed = true;
-      if (r.skipped) console.log(`  · 签到: ${r.msg}`);
-      else if (r.ok)  console.log(`  ✓ 签到: ${r.msg}`);
-      else            console.log(`  ✗ 签到: ${r.msg}`);
+      if (r.skipped) console.log(stamp() + `· 签到: ${r.msg}`);
+      else if (r.ok)  console.log(stamp() + `✅ 签到: ${r.msg}`);
+      else            console.log(stamp() + `❌ 签到: ${r.msg}`);
     } catch (e) {
-      console.log(`  ✗ 签到异常: ${String(e.message||e).slice(0,150)}`);
+      console.log(stamp() + `❌ 签到异常: ${String(e.message||e).slice(0,150)}`);
     }
   }
 }

@@ -4,6 +4,26 @@
 
 ---
 
+## [v1.4.0] — 2026-12-25
+
+下载服务上线、持久自动登录、CodeArts 代理与签到、迁移杭州后续修复。
+
+### ✨ 新增
+
+- **下载服务**：`download/`（Python 标准库服务 + 单页前端），只听 `127.0.0.1:8100`，由 dashboard 登录后反代 `/download/`；列表数据脱敏返回，下载走 5 分钟临时令牌流式转发（Range 透传、限速、并发限制）
+- **CodeArts 代理与签到**：`relay/codearts-proxy.mjs`、`relay/codearts-tools.mjs` 及 `systemd/codearts-*.{service,timer}`（多账号轮换代理、每日签到、DPoP token 续期）
+- **持久自动登录**：dashboard 会话改为 HMAC 签名 cookie（「记住登录」30 天 / 不勾选 12 小时），服务重启不掉登录；登录后回跳原访问路径
+- **部署配置入库**：`systemd/download*.service|timer`、`systemd/cloudflared.service`、`systemd/dfy-bridge-alias.service`、`snowluma/`（compose + supervisord.conf）、`dashboard/package.json`
+
+### 🔧 修复
+
+- 登录页补回缺失的 `</script>`，恢复表单提交、记住登录、回跳与脚本增强
+- SnowLuma 反代：透传查询串、改写 `/api/` 与 `/ui-asset/` 绝对路径、静态资源禁缓存并加版本号，修复 `/snowluma/` 子路径自动登录失效
+- 备份脚本更新：纳入下载服务、容器网桥别名、nginx/cloudflared 配置与 session-secret（代码与密钥分离）
+- 系统级单元 `twofa.service`、`download*.service`、`cloudflared.service` 与 nginx `astrbot-6185` 反代配置随主机构建
+
+---
+
 ## [v1.3.0] — 2026-12-20
 
 2FA 验证器迁入阿里云、四页 UI 统一、条目品牌 logo。

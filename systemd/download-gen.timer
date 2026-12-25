@@ -1,0 +1,11 @@
+[Unit]
+Description=每小时刷新下载服务客户端数据
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=300
+Unit=download-gen.service
+
+[Install]
+WantedBy=timers.target

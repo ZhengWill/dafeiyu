@@ -439,12 +439,13 @@
           <p id="loginDesc">登录大肥鱼控制台，继续盯着那台<br />跑 QQ 机器人的云服务器。</p>
         </div>
 
-        <form id="loginForm" method="post" action="/login" novalidate>
+        <form id="loginForm" method="post" action="/login">
+          <input type="hidden" name="redirect" value="__REDIRECT__" />
           <div class="field">
             <label for="username">用户名</label>
             <div class="control">
               <svg class="lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.2" r="3.6"/><path d="M4.8 19.6c1.3-3 4-4.5 7.2-4.5s5.9 1.5 7.2 4.5"/></svg>
-              <input id="username" name="u" type="text" placeholder="请输入用户名"
+              <input id="username" name="username" type="text" required placeholder="请输入用户名"
                      autocomplete="username" autocapitalize="none" spellcheck="false" />
             </div>
           </div>
@@ -453,7 +454,7 @@
             <label for="password">密码</label>
             <div class="control">
               <svg class="lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><circle cx="12" cy="15.3" r="1.15" fill="currentColor" stroke="none"/></svg>
-              <input id="password" name="p" type="password" placeholder="请输入密码"
+              <input id="password" name="password" type="password" required placeholder="请输入密码"
                      autocomplete="current-password" />
               <button class="eye" type="button" id="eyeBtn" aria-label="显示密码" aria-pressed="false">
                 <svg id="eyeOpen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.4 12 5.4 21.5 12 21.5 12 18 18.6 12 18.6 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -462,6 +463,7 @@
             </div>
           </div>
 
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2,#94a3b8);margin:4px 0 12px;cursor:pointer"><input type="checkbox" name="remember" value="1" checked style="width:16px;height:16px;accent-color:#3b76f6" />记住登录 30 天（自动登录）</label>
           <div class="error" id="errorBox" role="alert" aria-live="polite">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16.4" r=".4" fill="currentColor"/></svg>
             <span id="errorText">用户名或密码错误，请重试。</span>
@@ -486,7 +488,8 @@
     <a href="https://bot.haotianwill.us.ci/">主控制台</a>
     <a href="https://bot.haotianwill.us.ci/relay/">中转站</a>
     <a href="https://2fa.haotianwill.us.ci/">2FA 验证器</a>
-    <a href="https://8.163.104.234:6185">AstrBot 面板</a>
+    <a href="https://bot.haotianwill.us.ci/download/">下载</a>
+    <a href="https://47.110.33.131:6185">AstrBot 面板</a>
   </nav>
 
 <script>
@@ -668,19 +671,29 @@
     submitBtn.classList.add('loading');
     btnText.textContent = '正在登录…';
 
+    var redirEl = form.querySelector('input[name="redirect"]');
+    var redir = (redirEl && redirEl.value) || '/';
+    var rememberEl = form.querySelector('input[name="remember"]');
+    var remember = rememberEl && rememberEl.checked;
     fetch('/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'u=' + encodeURIComponent(u) + '&p=' + encodeURIComponent(p),
+      body: 'username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(p)
+        + (remember ? '&remember=1' : '')
+        + '&redirect=' + encodeURIComponent(redir),
       credentials: 'same-origin',
       redirect: 'manual'
     }).then(function (r) {
-      var ok = r.status === 0 || r.status === 302 || r.type === 'opaqueredirect' || r.ok;
+      var ok = r.status === 302 || r.type === 'opaqueredirect';
       if (!ok) throw new Error('bad');
+      try { localStorage.setItem('dfy-login-user', u); } catch (e) {}
+      if (window.PasswordCredential && navigator.credentials) {
+        try { navigator.credentials.store(new PasswordCredential({ id: u, password: p })); } catch (e) {}
+      }
       submitBtn.classList.remove('loading');
       submitBtn.classList.add('success');
       btnText.textContent = '登录成功，正在进入控制台…';
-      window.setTimeout(function () { window.location.href = '/'; }, 550);
+      window.setTimeout(function () { window.location.href = redir; }, 550);
     }).catch(function () {
       busy = false;
       submitBtn.disabled = false;
@@ -692,6 +705,14 @@
     });
   });
 })();
+</script>
+<script>
+(function(){try{var u=document.getElementById('username');
+ var saved=localStorage.getItem('dfy-login-user');
+ if(u&&saved&&!u.value)u.value=saved;
+ document.getElementById('loginForm').addEventListener('submit',function(){
+  try{if(u&&u.value)localStorage.setItem('dfy-login-user',u.value);}catch(e){}});
+}catch(e){}})();
 </script>
 </body>
 </html>

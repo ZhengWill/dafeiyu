@@ -5,5 +5,6 @@ Description=CodeArts daily check-in
 Type=oneshot
 WorkingDirectory=/root/relay
 ExecStart=/usr/bin/node /root/relay/codearts-tools.mjs checkin
-StandardOutput=append:/root/relay/codearts.log
-StandardError=append:/root/relay/codearts.log
+# 单独一份签到日志：relay 面板按此路径统计成功/失败次数
+StandardOutput=append:/root/relay/codearts-checkin.log
+StandardError=append:/root/relay/codearts-checkin.log

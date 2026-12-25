@@ -1,0 +1,11 @@
+[Unit]
+Description=CodeArts daily check-in timer
+
+[Timer]
+# 每天 08:40，随机延迟最多 90 分钟（和 MiniMax/WorkBuddy 签到错开）
+OnCalendar=*-*-* 08:40:00
+RandomizedDelaySec=5400
+Persistent=false
+
+[Install]
+WantedBy=timers.target

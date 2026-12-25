@@ -12,7 +12,7 @@
 ## 项目背景
 
 - 这是个人自用的 QQ 机器人基础设施，**不是产品**。不要提议加多租户、计费、权限系统。
-- 线上跑在阿里云 ECS 广州，`2C/2G/40G`，很紧。
+- 线上跑在阿里云服务器（杭州，2C/2G/40G），很紧。
 - 服务器上的真实路径是 `/root/relay`、`/root/dashboard`、`/root/bot/astrbot/data`。
 - 公开仓库里的代码是同一份，但**所有路径和密钥都改成了环境变量/占位符**。
 
@@ -31,7 +31,9 @@
 - `/root/relay/relay.json`（各供应商 key、网关 apiKey）
 - `/root/relay/minimax-accounts.json`（MiniMax OAuth）
 - `/root/.ghtoken`（备份用 GitHub token）
-- systemd user service 的 `Environment=` 行（控制台密码等）
+- `/root/.config/dafeiyu/dashboard.env`、`relay.env`（systemd `EnvironmentFile=`，控制台密码、中转站密钥等）
+- `/root/.config/dafeiyu/session-secret`（控制台自动登录签名密钥，600）
+- `/opt/dafeiyu/download/download.env`、`clients.json`（下载服务密钥与条目数据，600）
 
 **永远不要把这些值写进本仓库或任何聊天记录。**
 

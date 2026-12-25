@@ -777,6 +777,9 @@ const server = http.createServer(async (req, res) => {
           'Content-Type': req.headers['content-type'] || 'application/json',
           'Cookie': req.headers.cookie || '',
           'Authorization': req.headers.authorization || '',
+          // SnowLuma 前端把会话令牌放在 X-SnowLuma-Token 里（不是 Authorization），
+          // 不转发的话登录成功后的所有 API 都会 401，自动免密跳转看起来像失效（2026-12-25）
+          'X-SnowLuma-Token': req.headers['x-snowluma-token'] || '',
         },
         body: ['POST','PUT','PATCH','DELETE'].includes(req.method) ? await (async () => {
           let b = ''; for await (const c of req) b += c; return b;

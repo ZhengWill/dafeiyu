@@ -1,0 +1,15 @@
+[Unit]
+Description=CodeArts to OpenAI proxy (signed requests, multi-account rotation)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/relay
+ExecStart=/usr/bin/node /root/relay/codearts-proxy.mjs
+Restart=always
+RestartSec=5
+StandardOutput=append:/root/relay/codearts-proxy.log
+StandardError=append:/root/relay/codearts-proxy.log
+
+[Install]
+WantedBy=default.target

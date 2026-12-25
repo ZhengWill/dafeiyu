@@ -1,0 +1,12 @@
+[Unit]
+Description=Alias 172.17.0.1 on newnet bridge for AstrBot->relay
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/dfy-bridge-alias.sh
+
+[Install]
+WantedBy=multi-user.target

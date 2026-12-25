@@ -813,7 +813,8 @@ async function checkinStatus() {
     for (const ln of lines) {
       if (!ln.startsWith('[' + todayTag)) continue;
       if (ln.includes('✅')) okToday++;
-      else if (/失败|error|❌/i.test(ln)) failToday++;
+      // 「失败 0 个」是成功总结，不算失败；✗/❌ 才算
+      else if (/❌|✗/.test(ln) || (/失败/.test(ln) && !/失败\s*0\s*个/.test(ln)) || /error/i.test(ln)) failToday++;
     }
 
     const nextStr = (nx || '').trim();

@@ -12,10 +12,11 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import net from 'node:net';
+import crypto from 'node:crypto';
 
 const execAsync = promisify(exec);
 const PORT = 8080;
-const HOST = '0.0.0.0';
+const HOST = process.env.DASH_HOST || '127.0.0.1'; // MIGRATION: cutover set DASH_HOST=0.0.0.0 in dashboard.service
 const STATIC_DIR = '/root/dashboard';
 
 // ============ SnowLuma（QQ 协议端）============
@@ -389,26 +390,62 @@ async function getPool() {
 // ============ 鉴权 ============
 const AUTH_USER = process.env.DASH_USER || 'admin';
 const AUTH_PASS = process.env.DASH_PASS || '';  // 必须由环境变量提供
-const SESSIONS = new Map();
-
-function makeToken() {
-  const t = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  SESSIONS.set(t, Date.now() + 7 * 24 * 3600 * 1000);
-  return t;
+const SESSIONS = new Map(); // 旧版内存会话（兼容已登录浏览器，重启后失效）
+// 自动登录：签名持久会话，30 天有效、剩余不足 15 天自动续期，
+// 服务重启不掉登录。密钥只存服务器文件（600），不进页面/日志。
+const SESSION_SECRET_FILE = '/root/.config/dafeiyu/session-secret';
+let SESSION_SECRET = '';
+try { SESSION_SECRET = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim(); } catch (e) {}
+if (!SESSION_SECRET) {
+  SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync('/root/.config/dafeiyu', { recursive: true, mode: 0o700 });
+    fs.writeFileSync(SESSION_SECRET_FILE, SESSION_SECRET, { mode: 0o600 });
+  } catch (e) { /* 写不进则退化为进程内密钥，重启需重登 */ }
 }
-
-function checkSession(req) {
+const SESSION_TTL = 30 * 24 * 3600;      // 记住登录：30 天
+const SESSION_SHORT_TTL = 12 * 3600;     // 不记住：12 小时（与原下载站一致）
+function signSession(exp) {
+  const nonce = crypto.randomBytes(12).toString('base64url');
+  const payload = exp + '.' + nonce;
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return payload + '.' + sig;
+}
+function makeToken(ttlSec) {
+  return signSession(Math.floor(Date.now() / 1000) + (ttlSec || SESSION_TTL));
+}
+function sessionInfo(req) {
   const cookie = req.headers.cookie || '';
-  const m = cookie.match(/dfy_session=([a-zA-Z0-9]+)/);
-  if (!m) return false;
-  const exp = SESSIONS.get(m[1]);
-  if (!exp) return false;
-  if (Date.now() > exp) { SESSIONS.delete(m[1]); return false; }
-  return true;
+  const m = cookie.match(/dfy_session=([A-Za-z0-9._-]+)/);
+  if (!m) return null;
+  const t = m[1];
+  const parts = t.split('.');
+  if (parts.length === 3) {
+    const exp = parseInt(parts[0], 10);
+    if (!exp || Date.now() / 1000 > exp) return null;
+    const expect = crypto.createHmac('sha256', SESSION_SECRET)
+      .update(parts[0] + '.' + parts[1]).digest('base64url');
+    const a = Buffer.from(parts[2]), b = Buffer.from(expect);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return { exp };
+  }
+  const expMs = SESSIONS.get(t); // 旧内存会话
+  if (!expMs || Date.now() > expMs) { SESSIONS.delete(t); return null; }
+  return { exp: Math.floor(expMs / 1000), legacy: true };
+}
+function checkSession(req) { return !!sessionInfo(req); }
+function sessionCookie(req, ttlSec) {
+  const secure = (req.headers['x-forwarded-proto'] === 'https') ? '; Secure' : '';
+  return `dfy_session=${makeToken(ttlSec)}; Path=/; Max-Age=${ttlSec}; HttpOnly; SameSite=Lax${secure}`;
+}
+function safeRedirect(v) {
+  v = String(v || '/').replace(/\\/g, '/');
+  if (!v.startsWith('/') || v.startsWith('//')) return '/';
+  return v;
 }
 
 let _loginTpl = null;
-function loginPage(err, host) {
+function loginPage(err, host, redirect) {
   if (_loginTpl === null) {
     try {
       _loginTpl = fs.readFileSync('/root/dashboard/tpl/login.html', 'utf8');
@@ -417,7 +454,7 @@ function loginPage(err, host) {
         + '<h3>登录页缺失</h3><p>' + String(e) + '</p>';
     }
   }
-  let html = _loginTpl;
+  let html = _loginTpl.replace('__REDIRECT__', safeRedirect(redirect).replace(/"/g, '&quot;'));
   if (String(host || '').toLowerCase().startsWith('2fa.')) {
     html = html.replace('<title>登录 · 大肥鱼控制台</title>', '<title>登录 · 2FA 验证器</title>');
   }
@@ -454,23 +491,37 @@ const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     const params = new URLSearchParams(body);
-    if ((params.get('u') || '') === AUTH_USER && (params.get('p') || '') === AUTH_PASS) {
-      const t = makeToken();
+    const user = params.get('username') || params.get('u') || '';
+    const pass = params.get('password') || params.get('p') || '';
+    if (user === AUTH_USER && AUTH_PASS && pass === AUTH_PASS) {
+      const ttl = params.get('remember') ? SESSION_TTL : SESSION_SHORT_TTL;
       res.writeHead(302, {
-        'Set-Cookie': `dfy_session=${t}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
-        'Location': '/',
+        'Set-Cookie': sessionCookie(req, ttl),
+        'Location': safeRedirect(params.get('redirect')),
       });
       return res.end();
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(loginPage('用户名或密码错误', req.headers.host));
+    return res.end(loginPage('用户名或密码错误', req.headers.host, params.get('redirect')));
   }
 
   // 鉴权前置（2026-12-13 batch2）：除 POST /login 外全部需 dfy_session，
   // 含 /go/vnc、/proxy、/ab 反代，避免未登录拿到 VNC 密码或直达 AstrBot 面板。
-  if (!checkSession(req)) {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(loginPage('', req.headers.host));
+  const _sess = sessionInfo(req);
+  if (!_sess) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(loginPage('', req.headers.host, p + (url.search || '')));
+  }
+  // 自动续期：剩余不足 15 天（或旧内存会话）时换发 30 天新 cookie
+  if (_sess.legacy || _sess.exp - Date.now() / 1000 < 15 * 24 * 3600) {
+    const _wh = res.writeHead.bind(res);
+    res.writeHead = (code, headers) => {
+      headers = headers || {};
+      if (!headers['Set-Cookie'] && !headers['set-cookie']) {
+        headers['Set-Cookie'] = sessionCookie(req, SESSION_TTL);
+      }
+      return _wh(code, headers);
+    };
   }
 
   // ===== 登录后跳转（便捷入口，鉴权已前置）=====
@@ -580,6 +631,46 @@ const server = http.createServer(async (req, res) => {
   }
 
 
+  // ===== 下载服务反代（/download/* -> 127.0.0.1:8100，登录鉴权已前置）=====
+  // 流式转发（大文件不进内存）；剥客户端 X-DFY-*/Cookie/Authorization，
+  // 注入自己的 X-DFY-User + X-DFY-Proxy-Secret（secret 在 dashboard.env）。
+  if (p === '/download') {
+    res.writeHead(302, { 'Location': '/download/' });
+    return res.end();
+  }
+  if (p.startsWith('/download/')) {
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      const lk = k.toLowerCase();
+      if (lk.startsWith('x-dfy-') || lk === 'host' || lk === 'connection'
+          || lk === 'cookie' || lk === 'authorization') continue;
+      headers[k] = v;
+    }
+    headers['Host'] = '127.0.0.1:8100';
+    headers['X-DFY-User'] = AUTH_USER;
+    headers['X-DFY-Proxy-Secret'] = process.env.DL_PROXY_SECRET || '';
+    headers['X-Forwarded-For'] = req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '';
+    headers['X-Forwarded-Proto'] = req.headers['x-forwarded-proto'] || 'https';
+    const upReq = http.request(
+      { host: '127.0.0.1', port: 8100, path: p + (url.search || ''), method: req.method, headers },
+      (upRes) => {
+        const rh = { ...upRes.headers };
+        delete rh.connection;
+        delete rh['transfer-encoding'];
+        res.writeHead(upRes.statusCode, rh);
+        upRes.pipe(res);
+      });
+    upReq.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('下载服务反代失败');
+      } else { res.destroy(); }
+    });
+    req.on('aborted', () => upReq.destroy());
+    req.pipe(upReq);
+    return;
+  }
+
   // ===== 2FA 验证器反代（/2fa/* -> :8099，登录鉴权已前置）=====
   // 2fa 子域名（Cloudflare 隧道）根路径与 /api/2fa/* 也映射到这里
   const is2faHost = String(req.headers.host || "").toLowerCase().startsWith("2fa.");
@@ -676,7 +767,7 @@ const server = http.createServer(async (req, res) => {
 
   // ===== SnowLuma WebUI 反代（/snowluma/* -> :5099）=====
   if (p === '/snowluma' || p.startsWith('/snowluma/')) {
-    let rest = p === '/snowluma' ? '/' : p.slice('/snowluma'.length);
+    let rest = (p === '/snowluma' ? '/' : p.slice('/snowluma'.length)) + (url.search || '');
     try {
       const up = await fetch(`http://127.0.0.1:${SL_WEBUI}` + rest, {
         method: req.method,
@@ -703,14 +794,23 @@ const server = http.createServer(async (req, res) => {
       const headers = { 'Content-Type': up.headers.get('content-type') || 'text/html; charset=utf-8' };
       const sc = up.headers.get('set-cookie');
       if (sc) headers['Set-Cookie'] = sc;
+      // SnowLuma JS 被反代改写过且文件名不变，必须禁缓存，
+      // 否则浏览器/Cloudflare 会拿修复前的旧 JS，自动登录失效（2026-12-20）
+      if (/text\/html|javascript|text\/css/.test(headers['Content-Type'])) {
+        headers['Cache-Control'] = 'no-store';
+      }
       res.writeHead(up.status, headers);
       let body = Buffer.from(await up.arrayBuffer());
 
       const ct = headers['Content-Type'] || '';
-      if (ct.includes('text/html')) {
+      if (ct.includes('text/html') || ct.includes('javascript')) {
         let html = body.toString('utf8');
         html = html.replace(/(src|href)="\/(assets|favicon|logo\.png)/g, '$1="/snowluma/$2');
-        html = html.replace(/"\/api\//g, '"/snowluma/api/');
+        // 资源 URL 加版本号，破掉已缓存的旧 JS/CSS
+        html = html.replace(/(src|href)="\/snowluma\/assets\/([^"]+\.(?:js|css))"/g, '$1="/snowluma/assets/$2?v=20261220b"');
+        // SnowLuma 前端用绝对路径调 /api/*，挂在 /snowluma/ 子路径下必须改写，
+        // 否则 ?token= 自动登录请求会打到 dashboard 根路径而失败（2026-12-20 迁移后发现）
+        html = html.replace(/(["'`])\/(api|ui-asset)\//g, '$1/snowluma/$2/');
         body = Buffer.from(html, 'utf8');
       }
       return res.end(body);

@@ -1,0 +1,26 @@
+[Unit]
+Description=大肥鱼下载服务 (dfy-download)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 部署目录与 README 一致；如改路径，同步改 WorkingDirectory / EnvironmentFile / ExecStart
+WorkingDirectory=/opt/dafeiyu/download
+EnvironmentFile=/opt/dafeiyu/download/download.env
+ExecStart=/usr/bin/python3 /opt/dafeiyu/download/server.py
+Restart=always
+RestartSec=3
+# 只听 127.0.0.1:8100（server.py 默认），不直接对外；由 dashboard 反代
+# 加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/dafeiyu/download
+# 如已建专用用户 dafeiyu，取消下面两行注释（并 chown 部署目录）
+#User=dafeiyu
+#Group=dafeiyu
+
+[Install]
+WantedBy=multi-user.target

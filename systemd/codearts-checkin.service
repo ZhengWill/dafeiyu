@@ -1,0 +1,9 @@
+[Unit]
+Description=CodeArts daily check-in
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/relay
+ExecStart=/usr/bin/node /root/relay/codearts-tools.mjs checkin
+StandardOutput=append:/root/relay/codearts.log
+StandardError=append:/root/relay/codearts.log

@@ -20,6 +20,10 @@
 | `RELAY_API_KEY` | **是** | 中转站管理密钥，与 relay.json 的 `apiKey` 保持一致 |
 | `WBPROXY_TOKEN` | 否 | WorkBuddy 代理的 X-Console-Token |
 | `VNC_PASS` | 否 | noVNC 密码（`/go/vnc` 自动填入） |
+| `DL_PROXY_SECRET` | 否 | 下载服务反代密钥（`X-DFY-Proxy-Secret`），与 `download.env` 中同名变量一致 |
+
+会话密钥：登录用 HMAC 签名 cookie（30 天「记住登录」/12 小时），签名密钥自动生成并保存在
+`/root/.config/dafeiyu/session-secret`（权限 600，不进仓库）；服务重启不掉登录。
 
 示例 systemd unit：
 
@@ -52,6 +56,24 @@ ExecStart=/usr/bin/node /root/dashboard/server.mjs
 
 中转站的供应商密钥、模型配置都在 `relay.json` 里（参考 `relay.example.json`），
 由网页管理面板维护，不需要手改。
+
+## relay/codearts-proxy.mjs（CodeArts 代理）
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `CA_KEY` | 否 | 代理访问密钥；不设则读 `relay/codearts-proxy.key`，仍不存在则自动生成（600） |
+
+## download/server.py（下载服务）
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `DL_HOST` / `DL_PORT` | 否 | 默认 `127.0.0.1:8100`，不直接对外 |
+| `DL_PROXY_SECRET` | **是**（经 dashboard 反代时） | 与 dashboard 的 `DL_PROXY_SECRET` 相同 |
+| `DL_PASSWORD_HASH` | 否 | 单密码模式（可选），`--hash-password` 生成 |
+| `DL_SESSION_SECRET` | 否 | 单密码模式会话签名密钥 |
+| `DL_DATA` / `DL_TOKEN_TTL` | 否 | 数据文件（默认同目录 `clients.json`，600）/ 下载令牌有效期（默认 300 秒） |
+
+详见 `download/README.md` 与 `download/download.env.example`。
 
 ## plugins/astrbot_plugin_yu_wake
 

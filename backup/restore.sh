@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
 # 大肥鱼还原脚本 —— 在全新机器上把服务恢复出来。
-# Copyright (c) 2026 ZhengWill — MIT License (见仓库根目录 LICENSE)
-#
-# 【第三方致谢】
-#   本脚本会还原 workbuddy-openai-proxy 的配置与账号池。
-#   workbuddy-openai-proxy — 作者 yuan240324，MIT License
-#   https://github.com/yuan240324/workbuddy-openai-proxy
-#   该项目需自行安装，本仓库不分发其代码。
-#   完整说明见 CREDITS.md
 #
 # 前提：新机器已装 Docker、Node 22、Python 3，且能访问 GitHub。
 #
 # 用法：
-#   curl -fsSL .../restore.sh | bash            # 取 latest
-#   ./restore.sh /path/to/dafeiyu-xxx.tar.gz    # 用指定包
+#   ./restore.sh --age-key /path/to/dafeiyu-backup-age.key   # 取 latest 加密包并解密
+#   ./restore.sh /path/to/dafeiyu-xxx.tar.gz.age --age-key /path/to/key
+#   ./restore.sh /path/to/dafeiyu-xxx.tar.gz                 # 旧明文包（兼容）
+# 私钥由 Muse 保管在本机 ~/.ssh/dafeiyu-backup-age.key，不在服务器/GitHub 上。
+# 也可用环境变量 AGE_KEY_FILE 指定私钥路径。
 #
 # 这个脚本做四件事：
 #   1. 拉取并解压备份
@@ -24,7 +19,15 @@ set -uo pipefail
 
 REPO="ZhengWill/dafeiyu-backup"
 WORK="/root/restore-$(date +%Y%m%d-%H%M%S)"
-PKG="${1:-}"
+PKG=""
+AGE_KEY="${AGE_KEY_FILE:-}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --age-key) AGE_KEY="${2:-}"; shift 2 ;;
+    --age-key=*) AGE_KEY="${1#--age-key=}"; shift ;;
+    *) PKG="$1"; shift ;;
+  esac
+done
 
 say() { printf '\n\033[1;36m[%s]\033[0m %s\n' "$(date +%H:%M:%S)" "$*"; }
 warn() { printf '\033[1;33m  ! %s\033[0m\n' "$*"; }
@@ -39,30 +42,55 @@ cd "$WORK"
 if [[ -z "$PKG" ]]; then
   say "从 GitHub 下载 latest 备份"
   if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    # 2026-12-25: 包超过 GitHub 100MB 单文件上限时分片推送，先看 info.json
+    curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw+json" \
+      -o info.json \
+      "https://api.github.com/repos/$REPO/contents/latest/info.json?ref=main" || true
+    PARTS=$(python3 -c "import json;print(' '.join(json.load(open('info.json')).get('parts') or []))" 2>/dev/null || true)
+    if [[ -n "$PARTS" ]]; then
+      : > backup.tar.gz.age
+      for part in $PARTS; do
+        say "下载分片 $part"
+        curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw+json" \
+          "https://api.github.com/repos/$REPO/contents/latest/$part?ref=main" >> backup.tar.gz.age \
+          || { warn "分片 $part 下载失败"; exit 1; }
+      done
+    else
     curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-      -o backup.tar.gz \
-      "https://api.github.com/repos/$REPO/contents/latest/backup.tar.gz?ref=main" \
+      -o backup.tar.gz.age \
+      "https://api.github.com/repos/$REPO/contents/latest/backup.tar.gz.age?ref=main" \
       || { warn "下载失败"; exit 1; }
+    fi
     # API 返回的是 base64 JSON，需要解码
-    if head -c 1 backup.tar.gz | grep -q '{'; then
+    if head -c 1 backup.tar.gz.age | grep -q '{'; then
       python3 -c "
 import json,base64
-d=json.load(open('backup.tar.gz'))
-open('real.tar.gz','wb').write(base64.b64decode(d['content']))
+d=json.load(open('backup.tar.gz.age'))
+open('real.tar.gz.age','wb').write(base64.b64decode(d['content']))
 "
-      mv real.tar.gz backup.tar.gz
+      mv real.tar.gz.age backup.tar.gz.age
     fi
   else
     warn "没有 GITHUB_TOKEN，私有仓库拿不到。"
     warn "请设置：export GITHUB_TOKEN=ghp_xxx"
-    warn "或者手动下载后传上来，用 $0 /path/to/pkg.tar.gz"
+    warn "或者手动下载后传上来，用 $0 /path/to/pkg.tar.gz.age --age-key /path/to/key"
     exit 1
   fi
-  PKG="$WORK/backup.tar.gz"
+  PKG="$WORK/backup.tar.gz.age"
 fi
 
 [[ -f "$PKG" ]] || { warn "找不到备份包: $PKG"; exit 1; }
 ok "备份包 $(du -h "$PKG" | cut -f1)"
+
+# age 加密包先解密（旧明文 .tar.gz 直接解压，兼容）
+if [[ "$PKG" == *.age ]]; then
+  command -v age >/dev/null 2>&1 || { warn "缺少 age，先 apt install age"; exit 1; }
+  [[ -n "$AGE_KEY" && -f "$AGE_KEY" ]] || { warn "加密包需要私钥：--age-key /path/to/dafeiyu-backup-age.key（Muse 保管）"; exit 1; }
+  say "age 解密"
+  age -d -i "$AGE_KEY" -o "$WORK/decrypted.tar.gz" "$PKG" || { warn "age 解密失败（私钥不对？）"; exit 1; }
+  PKG="$WORK/decrypted.tar.gz"
+  ok "解密完成"
+fi
 
 say "解压"
 tar xzf "$PKG" -C "$WORK" || { warn "解压失败"; exit 1; }
@@ -85,6 +113,14 @@ done
 say "恢复代码"
 mkdir -p /root/relay /root/dashboard /root/bot/workbuddy-openai-proxy /root/certs
 cp -a "$WORK/code/relay/."            /root/relay/ 2>/dev/null
+[[ -f "$WORK/secrets/codearts-accounts.json" ]] && cp -a "$WORK/secrets/codearts-accounts.json" /root/relay/
+[[ -f "$WORK/secrets/codearts-proxy.key" ]] && cp -a "$WORK/secrets/codearts-proxy.key" /root/relay/
+[[ -f "$WORK/code/backup-age.pub" ]] && cp -a "$WORK/code/backup-age.pub" /root/backup-age.pub
+mkdir -p /root/.config/dafeiyu /root/snowluma
+[[ -f "$WORK/secrets/dashboard.env" ]] && cp -a "$WORK/secrets/dashboard.env" /root/.config/dafeiyu/
+[[ -f "$WORK/secrets/relay.env" ]] && cp -a "$WORK/secrets/relay.env" /root/.config/dafeiyu/
+[[ -f "$WORK/code/snowluma/docker-compose.yml" ]] && cp -a "$WORK/code/snowluma/docker-compose.yml" /root/snowluma/
+[[ -f "$WORK/secrets/astrbot-docker-compose.yml" ]] && cp -a "$WORK/secrets/astrbot-docker-compose.yml" /root/bot/astrbot/docker-compose.yml
 cp -a "$WORK/code/dashboard/."        /root/dashboard/ 2>/dev/null
 cp -a "$WORK/code/workbuddy-proxy/."  /root/bot/workbuddy-openai-proxy/ 2>/dev/null
 [[ -f "$WORK/code/astrbot-tls.mjs" ]] && cp -a "$WORK/code/astrbot-tls.mjs" /root/
@@ -140,7 +176,16 @@ done
 if [[ -d "$WORK/secrets/astrbot" ]]; then
   A=/root/bot/astrbot/data
   mkdir -p "$A"
-  [[ -f "$WORK/secrets/astrbot/data_v4.db" ]] && cp -a "$WORK/secrets/astrbot/data_v4.db" "$A/"
+  if [[ -f "$WORK/secrets/astrbot/data_v4.db.zst" ]]; then
+    # 2026-12-13 起数据库以 zstd -19 存放
+    if command -v zstd >/dev/null 2>&1; then
+      zstd -d --long=31 -q -f -o "$A/data_v4.db" "$WORK/secrets/astrbot/data_v4.db.zst" && ok "data_v4.db（zstd 解压）"
+    else
+      warn "缺少 zstd，无法解压 data_v4.db.zst，请先装 zstd 再手动解压"
+    fi
+  elif [[ -f "$WORK/secrets/astrbot/data_v4.db" ]]; then
+    cp -a "$WORK/secrets/astrbot/data_v4.db" "$A/"
+  fi
   [[ -d "$WORK/secrets/astrbot/webchat" ]] && cp -a "$WORK/secrets/astrbot/webchat" "$A/"
   [[ -f "$WORK/secrets/astrbot/plugins.json" ]] && cp -a "$WORK/secrets/astrbot/plugins.json" "$A/"
   ok "AstrBot 数据库"
@@ -169,7 +214,7 @@ cat <<'EOF'
        或从你本地另存的副本拷回
 
   4. QQ 登录态
-       SnowLuma 要重新扫码登录（账号：<你的QQ号>）
+       SnowLuma 要重新扫码登录（账号：3357446144）
 
   5. 阿里云安全组端口
        8443（AstrBot HTTPS）、8080（控制台）、6081（noVNC）等

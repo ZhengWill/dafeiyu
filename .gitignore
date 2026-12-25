@@ -6,10 +6,15 @@ node_modules/
 relay.json
 relay-state.json
 minimax-accounts.json
+codearts-accounts.json
 *.pool.json
 checkin.log
 .ghtoken
 .env
+session-secret
+download/clients.json
+download/download.env
+download.env
 
 # 备份产物
 backups/

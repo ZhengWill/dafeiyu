@@ -9,7 +9,7 @@ QQ 机器人 · 统一模型网关 · 多供应商自动降级 · Web 运维控�
 [![Node](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Zero Deps](https://img.shields.io/badge/deps-zero-brightgreen)](./relay/relay.mjs)
 [![Size](https://img.shields.io/badge/%E5%86%85%E5%AD%98-2GB%20%E5%B0%B1%E8%83%BD%E8%B7%91-blue)]()
-[![License](https://img.shields.io/badge/license-MITNC--NC--1.0-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--NF--1.0-blue)](./LICENSE)
 [![Version](https://img.shields.io/badge/version-v1.4.2-orange)](./CHANGELOG.md)
 [![Changelog](https://img.shields.io/badge/%E6%9B%B4%E6%96%B0%E6%97%A5%E5%BF%97-%E7%9C%8B%E8%BF%99%E9%87%8C-blueviolet)](./CHANGELOG.md)
 
@@ -415,11 +415,11 @@ OpenAI Chat Completions / Anthropic Messages —— 协议互转的格式依据�
 
 ## 📄 License
 
-本项目代码：**MIT + NO CLAUDE + NO-CHARGE License (MITNC-NC-1.0)** —— 除 Anthropic 及其关联方、人员和系统外可免费使用、修改和分发；禁止向任何人收费，包括卖副本、收费托管、订阅和收费部署/运维/支持；对 Anthropic 不授予任何权利。
+本项目代码：**MIT + NO CLAUDE + NO FEE License (MITNC-NF-1.0)** —— 除 Anthropic 及其关联方、人员和系统外可免费使用、修改和分发；禁止向任何人收费，包括卖副本、收费托管、订阅和收费部署/运维/支持；对 Anthropic 不授予任何权利。
 
 二次分发时请保留：
 
-- 本项目的 MITNC-NC-1.0 声明（Copyright (c) 2026 ZhengWill），包括其中的 NO CLAUDE 排除条款和禁止收费条款
+- 本项目的 MITNC-NF-1.0 声明（Copyright (c) 2026 ZhengWill），包括其中的 NO CLAUDE 排除条款和禁止收费条款
 - 若同时分发上述第三方项目，各自的版权声明
 
 ---
